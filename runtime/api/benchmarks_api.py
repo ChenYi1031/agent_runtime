@@ -41,7 +41,7 @@ class BatchCreate(BaseModel):
     case_version: str = "1.0.0"
     model_version: str = "mock-v1"
     harness_version: str = "harness_v1"
-    judge_version: str | None = None
+    judge_version: str | None = None  # 设置后规则判分之上追加 LLM Judge（FR-34）
     kb_version: str | None = None
     provider: str = "mock"  # mock | real（覆盖 LLM provider，mock 提速）
 
@@ -60,9 +60,24 @@ def create_run(body: BatchCreate, identity: Identity = Depends(get_identity),
                                               kb_version=body.kb_version)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
-    threading.Thread(target=runner_mod.run_batch, args=(batch_id, body.case_version, body.provider),
+    threading.Thread(target=_run_with_judge,
+                     args=(batch_id, body.case_version, body.provider, body.judge_version),
                      daemon=True, name=f"bench-{batch_id}").start()
     return {"batch_id": batch_id, "cases": n, "status": "RUNNING"}
+
+
+def _run_with_judge(batch_id: str, case_version: str, provider: str,
+                    judge_version: str | None) -> None:
+    runner_mod.run_batch(batch_id, case_version, provider=provider)
+    if judge_version:
+        try:
+            from runtime.benchmark.judge import run_judge_for_batch
+
+            run_judge_for_batch(batch_id, case_version)
+        except Exception:  # noqa: BLE001
+            import logging
+
+            logging.getLogger("benchmark.judge").exception("judge failed for %s", batch_id)
 
 
 @router.get("/runs/{batch_id}/status")

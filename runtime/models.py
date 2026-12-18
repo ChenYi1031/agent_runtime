@@ -208,4 +208,19 @@ class Memory(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     superseded_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)  # Phase 7 语义检索（pgvector-ready）
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChatMessage(Base):
+    """Phase 7 对话规划：聊天记录 + 关联的规划 JSON 与产出的任务 run。"""
+    __tablename__ = "chat_message"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # user | assistant
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    plan: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # 规划器原始输出
+    run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # 产出任务
+    action: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

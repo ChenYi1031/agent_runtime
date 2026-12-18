@@ -209,3 +209,21 @@
 - **根因**：case 用固定 entity/attribute（c_zhang/last_review），前序 case 的场景写入留下版本链；本 case 的任务写入内容与历史内容相似度 ≥0.55，不再标记冲突。
 - **修复**：case 执行前清掉该键的历史记忆，保证前置干净（v1=first，场景写入 v2 触发冲突）。
 - **教训**：**评测用例要么独占键空间，要么执行前重置前置状态**；"复用共享 demo 数据 + 相似度判定"的组合，评测结果取决于运行顺序，这种 flaky 必须在 runner 层消灭。
+
+### 35. 审批 gate 硬编码 s6a：对话生成的场景全部开不了审批
+- **现象**：chat 规划生成的交易流程跑到 approval_gate 就 `TOOL_FAILED: s6a draft output missing`。
+- **根因**：`_approval_gate` 写死从 step_id=="s6a" 取草稿——那是 seed 场景的约定，不是框架契约。任何非模板来源（对话规划、composite）都会踩中。
+- **修复**：草稿来源泛化——优先 s6a，否则从 gate 的上游步骤找含 `suggestions`/`draft_digest` 的输出（找不到再扩大到全部成功步骤），都没有才 fail-closed。
+- **教训**：**框架内部不要引用具体模板的 step_id**；"从依赖里找输入"要处理"上游存在但没有所需字段"的情况（候选非空 ≠ 候选可用）。
+
+### 36. 变量插值：路径约定是 steps.<id>.output.<字段>，且 null 视为未解析
+- **现象**：对话生成的计划引用 `{{steps.s1.total_market_value}}`（少了 .output）或引用了值为 null 的字段（top_industry），统统 `unresolved variable` fail-closed。
+- **根因**：路径契约是 `steps.<id>.output.<field>`；mock 数据里 null 字段也会被判定为未解析。LLM 不读代码，自然按直觉写路径。
+- **修复**：规划器 prompt 里写死路径约定与 null 陷阱；mock 计划只用必有字段。
+- **教训**：**给 LLM 的契约必须像 API 文档一样写明路径格式与边界值行为**；"运行时约定"不写进 prompt，LLM 第一次就会踩。
+
+### 37. 哈希词袋嵌入对中文失效：无空格分词导致整句成一个 token
+- **现象**：语义检索测试里"客户风险偏好"查不到"客户偏好保守型理财产品"，相似度接近 0。
+- **根因**：`re \w+` 对中文整句匹配成一个巨型 token——查询与内容没有共同 token，余弦恒为 0。
+- **修复**：CJK 按二元组（bigram）切分 + 原词保留，西文按词；查询/内容两侧一致。
+- **教训**：**任何面向中英文混合文本的 token 化，必须显式处理 CJK 无空格特性**；测试要用真实中文 query 验证排序，不能只测"不报错"。

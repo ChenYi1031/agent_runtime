@@ -46,3 +46,6 @@ LLM_TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", "60"))
 LLM_MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "8192"))
 # "disabled" | "enabled" — thinking 模型的思考预算开关（网关需支持）
 LLM_THINKING = os.environ.get("LLM_THINKING", "disabled")
+
+# Phase 7 语义记忆：嵌入维度（pgvector-ready；切换扩展时保持一致）
+EMBEDDING_DIM = int(os.environ.get("EMBEDDING_DIM", "64"))

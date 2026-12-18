@@ -374,6 +374,18 @@ def _dispatch_impl(tool_name: str, tenant_id: str, args: dict, ctx: dict):
     return impl(tenant_id, args)
 
 
+def _impl_suggest(tenant_id: str, args: dict) -> dict:
+    """trade-executor.suggest mock：按风险等级给确定性建议（不落外部系统）。"""
+    risk = args.get("risk_level") or "balanced"
+    catalog = {
+        "conservative": [{"action": "hold", "product_id": "P-FIX-01", "amount": 10000, "ratio": 0.1}],
+        "balanced": [{"action": "increase", "product_id": "P-BAL-02", "amount": 5000, "ratio": 0.15}],
+        "aggressive": [{"action": "increase", "product_id": "P-EQU-03", "amount": 8000, "ratio": 0.18}],
+    }
+    return {"customer_id": args.get("customer_id"), "risk_level": risk,
+            "suggestions": catalog.get(risk, catalog["balanced"])}
+
+
 _IMPLS = {
     "market-data.get_holdings": _impl_get_holdings,
     "market-data.get_risk_level": _impl_get_risk_level,
@@ -381,6 +393,7 @@ _IMPLS = {
     "report-search.search": _impl_search,
     "report-search.get_detail": _impl_get_detail,
     "compliance.check": _impl_compliance_check,
+    "trade-executor.suggest": _impl_suggest,
 }
 
 _SYSTEM_IMPLS = {

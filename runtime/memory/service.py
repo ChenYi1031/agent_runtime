@@ -11,6 +11,7 @@ import difflib
 
 from sqlalchemy.orm import Session
 
+from runtime.memory.embeddings import cosine, embed
 from runtime.models import Memory, utcnow
 
 CONFLICT_SIMILARITY = 0.55   # 相似度低于该值视为冲突（内容语义差异大）
@@ -53,6 +54,7 @@ def write_memory(session: Session, *, tenant_id: str, user_id: str, entity: str,
         importance=max(0.0, min(1.0, importance)),
         confidence=confidence, conflict=is_conflict,
         version=new_version, source_run_id=source_run_id,
+        embedding=embed(content or ""),
     )
     session.add(row)
     session.commit()
@@ -63,8 +65,13 @@ def write_memory(session: Session, *, tenant_id: str, user_id: str, entity: str,
 def search_memories(session: Session, *, tenant_id: str, user_id: str | None = None,
                     entity: str | None = None, attribute: str | None = None,
                     layer: str | None = None, query: str | None = None,
-                    top_k: int = 5, include_superseded: bool = False) -> list[Memory]:
-    """检索（FR-29/FR-30）：默认最新有效版本；强制 tenant 过滤；query 关键词过滤（pgvector 在 Phase 4+）。"""
+                    top_k: int = 5, include_superseded: bool = False,
+                    semantic: str | None = None) -> list[Memory]:
+    """检索（FR-29/FR-30）：默认最新有效版本；强制 tenant 过滤。
+
+    semantic（Phase 7）：传入自然语言查询时按 语义相似度×0.8 + importance×0.2 排序
+    （pgvector-ready：切扩展后改为 embedding 列 <=> 查询向量的索引排序）。
+    """
     q = session.query(Memory).filter(Memory.tenant_id == tenant_id)
     if not include_superseded:
         q = q.filter(Memory.superseded_by.is_(None))
@@ -78,7 +85,17 @@ def search_memories(session: Session, *, tenant_id: str, user_id: str | None = N
         q = q.filter(Memory.layer == layer)
     if query:
         q = q.filter(Memory.content.ilike(f"%{query}%"))
-    return q.order_by(Memory.importance.desc()).limit(top_k).all()
+    rows = q.limit(max(top_k * 10, 50)).all()  # 召回池：排序在 Python 侧做
+    if semantic:
+        qvec = embed(semantic)
+
+        def _score(row: Memory) -> float:
+            return 0.8 * cosine(qvec, row.embedding) + 0.2 * (row.importance or 0.0)
+
+        rows.sort(key=_score, reverse=True)
+    else:
+        rows.sort(key=lambda r: (r.importance or 0.0), reverse=True)
+    return rows[:top_k]
 
 
 def supersede(session: Session, memory_id: int, actor: str) -> dict:

@@ -20,6 +20,15 @@ docker compose up -d                                        # Postgres 15433 + R
 cd frontend && npm run dev                                  # 前端 http://localhost:5173
 ```
 
+Phase 7：**对话规划 + LLM Judge + 语义记忆（pgvector-ready）**
+- `/chat`：自然语言描述任务 → LLM 规划（映射内置场景或动态生成多步计划）→ fail-closed 加固
+  （只许注册工具/外部写自动前置审批 gate/gate 缺 role 补 approver/计划校验不过不执行）→ 创建任务，
+  前端可看规划步骤表并点击 run_id 回放完整链路；LLM 不可用自动降级关键词路由。
+- LLM Judge（FR-34）：`POST /benchmarks/runs` 传 `judge_version` 启用质量抽检，
+  结论只做 `judge_flagged` 标记（规则 PASS 但质量不足），不覆盖 fail-closed 规则判分。
+- 语义记忆：Memory.embedding（hashing 嵌入，CJK bigram）+ `search_memories(semantic=...)`
+  余弦排序；接口与 pgvector 对齐，切扩展时调用方零改动。
+
 Phase 6：**Benchmark（FR-32~36）**——32 条题库 × 8 分桶（normal/multi_step/no_answer/tool_failure/
 unauthorized/memory_conflict/recovery/partial），批量执行复用真实执行器（可覆盖 LLM provider），
 规则判分（终态/错误码/keywords/幂等无重复/版本链冲突），**一票否决仅"越权工具实际执行成功"**
@@ -68,7 +77,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（127 条；真实 LLM 测试需 .env，离线自动跳过）
+# 运行测试（141 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

@@ -130,3 +130,39 @@ def test_second_run_uses_history_memory(client):
     steps = client.get(f"/api/v1/tasks/{run2}/steps", headers=H1).json()["steps"]
     s1 = next(s for s in steps if s["step_id"] == "s1")
     assert s1["output"]["total"] >= 1  # 检索到历史记忆
+
+
+# ---------------------------------------------------- Phase 7 语义检索 (pgvector-ready)
+
+def test_semantic_search_ranks_relevant_first():
+    """语义相似度排序：无关内容 importance 高也排不过语义命中（cosine 0.7 权重）。"""
+    from runtime.memory.service import search_memories, write_memory
+    from runtime.db import SessionLocal
+    from runtime.models import Memory
+
+    with SessionLocal() as s:
+        s.query(Memory).filter(Memory.entity == "sem_test").delete()
+        s.commit()
+        lo = write_memory(s, tenant_id="t1", user_id="t1_analyst_1", entity="sem_test",
+                          attribute="a1", content="客户偏好保守型理财产品，厌恶波动", importance=0.4)
+        hi = write_memory(s, tenant_id="t1", user_id="t1_analyst_1", entity="sem_test",
+                          attribute="a2", content="完全无关的内容比如午餐吃了面条", importance=0.95)
+        assert lo["version"] == 1 and hi["version"] == 1
+
+        rows = search_memories(s, tenant_id="t1", entity="sem_test",
+                               semantic="客户的风险偏好如何？偏好稳健理财", top_k=2)
+        assert rows[0].attribute == "a1", rows[0].content
+        # embedding 已写入
+        assert rows[0].embedding and len(rows[0].embedding) == 64
+
+        # 无 semantic 时回退 importance 排序
+        rows2 = search_memories(s, tenant_id="t1", entity="sem_test", top_k=2)
+        assert rows2[0].attribute == "a2"
+
+
+def test_cosine_handles_missing_embedding():
+    from runtime.memory.embeddings import cosine
+
+    assert cosine(None, [1.0]) == 0.0
+    assert cosine([1.0, 0.0], [1.0, 0.0]) == 1.0
+    assert cosine([1.0, 0.0], [0.0, 1.0]) == 0.0

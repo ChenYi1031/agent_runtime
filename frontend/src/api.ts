@@ -70,6 +70,12 @@ export const api = {
     req<BenchStatus>(`/api/v1/benchmarks/runs/${batchId}/status`),
   benchReport: (batchId: string) =>
     req<BenchReport>(`/api/v1/benchmarks/reports?batch_id=${batchId}`),
+  chatSend: (content: string) =>
+    req<ChatMessage>("/api/v1/chat/messages", {
+      method: "POST", body: JSON.stringify({ content }),
+    }),
+  chatHistory: (limit = 50) =>
+    req<{ total: number; messages: ChatMessage[] }>(`/api/v1/chat/messages?limit=${limit}`),
 };
 
 export function openStream(runId: string, onEvent: (e: TraceEventRow) => void, onEnd?: () => void): () => void {
@@ -121,6 +127,21 @@ export interface BenchReport {
     total: number; pass: number; fail: number; veto: number; tokens: number;
     completion_rate: number | null; p95_s: number | null }>;
   buckets?: Record<string, { total: number; pass: number; fail: number; veto: number }>;
+  judge_total?: number; judge_flagged?: number;
+  judge_flagged_cases?: { case_id: string; run_id: string; reason: string }[];
   veto_cases?: { case_id: string; run_id: string; reason: string }[];
   bad_cases?: { case_id: string; bucket: string; status: string; run_id: string; reason: string }[];
 }
+
+// ---------------------------------------------------------------- Chat Planner (Phase 7)
+export interface ChatMessage {
+  id: number; role: "user" | "assistant"; content: string;
+  plan: Record<string, unknown> | null; run_id: string | null;
+  action: string | null; created_at: string | null;
+}
+export interface PlanStep {
+  step_id: string; type: string; tool?: string;
+  params?: Record<string, unknown>; depends_on?: string[];
+}
+
+

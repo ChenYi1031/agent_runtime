@@ -574,14 +574,50 @@ def _finalize_report(session: Session, task: Task, params: dict, compliance_resu
 # ---- s6b: approval gate（PRD 5.5）
 
 def _approval_gate(session: Session, task: Task, step: dict, params: dict) -> dict:
-    row_s6a = (
-        session.query(TaskStep)
-        .filter(TaskStep.run_id == task.id, TaskStep.step_id == "s6a")
-        .first()
-    )
-    s6a_output = (row_s6a.output if row_s6a else None) or {}
+    def _find_draft_source() -> TaskStep | None:
+        """草稿来源：优先 s6a（内置模板），否则取 gate 上游/任意含 suggestions 的步骤。"""
+        row_s6a = (
+            session.query(TaskStep)
+            .filter(TaskStep.run_id == task.id, TaskStep.step_id == "s6a")
+            .first()
+        )
+        if row_s6a and row_s6a.output:
+            return row_s6a
+        deps = step.get("depends_on") or []
+        candidates: list[TaskStep] = []
+        if deps:
+            candidates = (
+                session.query(TaskStep)
+                .filter(TaskStep.run_id == task.id, TaskStep.step_id.in_(deps),
+                        TaskStep.status == "SUCCEEDED")
+                .all()
+            )
+        if not candidates:
+            candidates = (
+                session.query(TaskStep)
+                .filter(TaskStep.run_id == task.id, TaskStep.status == "SUCCEEDED")
+                .all()
+            )
+        for cand in candidates:
+            out = cand.output or {}
+            if out.get("suggestions") or out.get("draft_digest"):
+                return cand
+        # 上游没有草稿时扩大到全部成功步骤（如上游只有校验类步骤）
+        all_done = (
+            session.query(TaskStep)
+            .filter(TaskStep.run_id == task.id, TaskStep.status == "SUCCEEDED")
+            .all()
+        )
+        for cand in all_done:
+            out = cand.output or {}
+            if out.get("suggestions") or out.get("draft_digest"):
+                return cand
+        return None
+
+    draft_row = _find_draft_source()
+    s6a_output = (draft_row.output if draft_row else None) or {}
     if not s6a_output:
-        raise ToolError("TOOL_FAILED", "s6a draft output missing; cannot open approval gate")
+        raise ToolError("TOOL_FAILED", "approval gate has no upstream draft (suggestions/draft_digest)")
 
     draft_digest = params.get("draft_digest") or s6a_output.get("draft_digest")
     draft_ref = params.get("draft_ref") or s6a_output.get("draft_ref")

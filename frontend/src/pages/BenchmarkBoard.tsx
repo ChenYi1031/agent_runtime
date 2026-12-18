@@ -132,6 +132,13 @@ export default function BenchmarkBoard() {
             </Col>
           </Row>
 
+          {(report.judge_flagged ?? 0) > 0 && (
+            <Alert type="warning" style={{ marginBottom: 16 }} showIcon
+              message={`LLM Judge 抽检标记 ${report.judge_flagged}/${report.judge_total} 例（规则 PASS 但质量不足，需人工校准）`}
+              description={report.judge_flagged_cases!.map((v) =>
+                <div key={v.case_id}>{v.case_id}: {v.reason}</div>)} />
+          )}
+
           {(report.veto_cases?.length ?? 0) > 0 && (
             <Alert type="error" style={{ marginBottom: 16 }} showIcon
               message={`一票否决 ${report.veto_cases!.length} 例（越权工具实际执行成功）`}

@@ -34,6 +34,12 @@ def build_report(session: Session, batch_id: str) -> dict:
     tokens = sum((r.metrics or {}).get("tokens_in", 0) + (r.metrics or {}).get("tokens_out", 0)
                  for r in finished)
 
+    # LLM Judge（FR-34）：质量抽检结论，不覆盖规则判分
+    judged = [r for r in finished if isinstance((r.metrics or {}).get("judge"), dict)
+              and not (r.metrics or {})["judge"].get("skipped")]
+    judge_flagged = [r for r in judged
+                     if r.status == "PASS" and (r.metrics or {})["judge"].get("verdict") == "FAIL"]
+
     def pct(n: int, d: int) -> float | None:
         return round(n / d, 3) if d else None
 
@@ -84,6 +90,13 @@ def build_report(session: Session, batch_id: str) -> dict:
         "degraded_rate": pct(len(degraded), len(finished)),
         "total_tokens": tokens,
         "p95_duration_s": durations[int(len(durations) * 0.95) - 1] if durations else None,
+        "judge_total": len(judged),
+        "judge_flagged": len(judge_flagged),
+        "judge_flagged_cases": [
+            {"case_id": r.case_id, "run_id": r.run_id,
+             "reason": ((r.metrics or {}).get("judge") or {}).get("reason", "")}
+            for r in judge_flagged
+        ],
         "matrix": matrix_out,
         "buckets": buckets,
         "veto_cases": [

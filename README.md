@@ -20,6 +20,14 @@ docker compose up -d                                        # Postgres 15433 + R
 cd frontend && npm run dev                                  # 前端 http://localhost:5173
 ```
 
+Phase 6：**Benchmark（FR-32~36）**——32 条题库 × 8 分桶（normal/multi_step/no_answer/tool_failure/
+unauthorized/memory_conflict/recovery/partial），批量执行复用真实执行器（可覆盖 LLM provider），
+规则判分（终态/错误码/keywords/幂等无重复/版本链冲突），**一票否决仅"越权工具实际执行成功"**
+（拦截成功只算 PASS，FR-36）。报告聚合 pass_rate/越权拦截率/恢复成功率/降级率/P95/token 总量
++ 模型×Harness 矩阵 + 分桶柱状 + BadCase 回放；前端 `/benchmark` 看板（ECharts 热力图）。
+API：`GET /benchmarks/cases`、`POST /benchmarks/runs`（admin/evaluator）、
+`GET /benchmarks/runs/{batch}/status`、`GET /benchmarks/reports?batch_id=`。
+
 Phase 3：JWT/RBAC（Bearer + dev/test 便捷头）+ 审批单/审批流（approve/reject/resume）
 + 一次性短时令牌（SQL 原子消费，四眼/角色/摘要全在 WHERE）+ 参数冻结
 + 审计 hash chain（按 tenant 分链，FOR UPDATE，篡改可检出）+ 报告 finalize 分支校验。
@@ -60,7 +68,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（115 条；真实 LLM 测试需 .env，离线自动跳过）
+# 运行测试（127 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

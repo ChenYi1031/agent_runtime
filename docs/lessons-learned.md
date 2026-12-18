@@ -185,3 +185,27 @@
 - **根因**：GLM 调用最长 60s（read timeout）> 租约 TTL 30s；LLM 返回后 `verify_lease` 失败，executor 按"租约丢失"**正常 return**——不是异常，所以没有任何日志。同步复现快、后台复现慢，纯属网络抖动差异。
 - **修复**：补上 PRD FR-06 一直欠着的心跳——`run_task` 期间 10s 间隔 `acquire_lease` 自续期（token 递增，token_box 共享给 checkpoint 写入）；LEASE_LOST 退出时写 trace 事件可观测。
 - **教训**：**任何"静默 return"的守卫分支都要留痕**；租约 TTL 的前提是"操作粒度 < TTL"，长阻塞调用（LLM/外部 IO）必须配心跳，否则 TTL 就成了自杀定时器。这也是"同步测试全过、真实运行卡死"类问题的经典来源：**守卫条件依赖时间，测试里时间不可控**。
+
+### 31. 崩溃 Worker 留下僵尸心跳 → 租约被永久续期，接管者永远拿不到
+- **现象**：Benchmark recovery 桶崩溃接管后任务永久卡 RUNNING；接管 spawn 已发出，`acquire_lease` 却失败。
+- **根因**：`run_task` 的心跳线程只在正常路径（终态/审批/预算/失败）set `heartbeat_stop`；模拟崩溃走异常路径，心跳线程 daemon 存活且 owner 匹配续租成功——**死掉的白领还在给死人续房卡**。
+- **修复**：`run_task` 的 `finally` 里无条件 `heartbeat_stop.set()`。
+- **教训**：**后台辅助线程的生命周期必须绑定主循环的 finally，而不是每个成功路径**；新增"提前退出"分支（异常、崩溃、自裁）时要逐个检查它是否经过 finally。
+
+### 32. detached ORM 对象二次 merge → 已落库字段被内存旧值覆盖
+- **现象**：Benchmark run 的判分结果落了库，但 metrics（耗时/token）永远是 `{}`。
+- **根因**：`_wait_terminal` 用 `merge(bench)` 正确写入了 metrics；随后 `_grade` 对同一个 detached 的 `bench` 对象再 `merge`——内存里 metrics 还是 None，merge 把 None 覆盖回数据库。
+- **修复**：后续更新改成 `session.get(BenchmarkRun, bench.id)` 取持久行再改字段。
+- **教训**：**detached 实例是旧快照，merge 会把旧快照整行写回**；跨 session 的多次更新要么全程重取，要么只改目标字段（get→set），不要混用 merge。
+
+### 33. spawn() 对活跃线程是 no-op：崩溃后立即派接管线程会被吞掉
+- **现象**：runner 在 `_execute_case` 后立刻 `_expire_lease + spawn`，新 Worker 没起，任务卡 RUNNING。
+- **根因**：executor.spawn 用 `_active_threads` 防重入，原 Worker 线程还没退出（甚至还没崩到 s2），spawn 直接 return；等原线程真崩了，没人再 spawn。
+- **修复**：派接管者前轮询 `_active_threads` 等崩溃线程退出（15s 上限），再 expire lease + spawn。
+- **教训**：**幂等/防重入守卫会把"过早的调用"静默吞掉**；编排"旧线程退出 → 新线程接管"这种时序依赖，必须显式等待前置条件，不能假设调用顺序即执行顺序。
+
+### 34. Benchmark case 复用共享状态 → 跨批次污染版本链与相似度判定
+- **现象**：memory_conflict 桶单跑 PASS，跟在 recovery 桶后面跑就 FAIL（conflict=False）。
+- **根因**：case 用固定 entity/attribute（c_zhang/last_review），前序 case 的场景写入留下版本链；本 case 的任务写入内容与历史内容相似度 ≥0.55，不再标记冲突。
+- **修复**：case 执行前清掉该键的历史记忆，保证前置干净（v1=first，场景写入 v2 触发冲突）。
+- **教训**：**评测用例要么独占键空间，要么执行前重置前置状态**；"复用共享 demo 数据 + 相似度判定"的组合，评测结果取决于运行顺序，这种 flaky 必须在 runner 层消灭。

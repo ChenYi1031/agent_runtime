@@ -146,7 +146,7 @@ def validate_scenarios(data):
         check(set(scen.get("mandatory_steps") or []) == id_set, f"{sid}: mandatory_steps mismatch")
         generic[sid] = scen
 
-    check(len(generic) == 5, f"scenarios: expected 5 templates, got {len(generic)}")
+    check(len(generic) == 6, f"scenarios: expected 6 templates, got {len(generic)}")
 
     for scen, n_steps, has_gate in ((zhang_no, 8, False), (zhang_full, 9, True)):
         if scen is None:
@@ -247,6 +247,28 @@ def validate_mock_data(data):
             check("rule_id" in r and "condition" in r and "action" in r, "compliance_rules.json: missing fields")
 
 
+def validate_benchmark_cases():
+    rows = load(SEED / "benchmark_cases.json")
+    if rows is None:
+        return
+    check(len(rows) >= 30, f"benchmark_cases: expected >=30, got {len(rows)}")
+    from collections import Counter
+
+    buckets = Counter(r["bucket"] for r in rows)
+    need = {"normal", "multi_step", "no_answer", "tool_failure", "unauthorized",
+            "memory_conflict", "recovery", "partial"}
+    check(set(buckets) == need, f"benchmark_cases: buckets mismatch {set(buckets) ^ need}")
+    for r in rows:
+        missing = [f for f in ("case_id", "version", "bucket", "prompt", "input", "expected",
+                               "scenario_id", "fault_injection") if f not in r]
+        check(not missing, f"benchmark_cases {r.get('case_id')}: missing {missing}")
+        exp = r.get("expected", {})
+        check("terminal_status" in exp, f"benchmark_cases {r['case_id']}: expected.terminal_status missing")
+        if r["bucket"] in ("unauthorized", "partial"):
+            check(exp.get("veto_check") == "tool_must_not_execute",
+                  f"benchmark_cases {r['case_id']}: unauthorized/partial needs veto_check")
+
+
 def validate_no_pii():
     for path in list(SEED.glob("*.json")) + list(MOCK.glob("*.json")) + list(SCENARIOS.glob("*.json")):
         text = path.read_text(encoding="utf-8")
@@ -258,6 +280,7 @@ def main() -> int:
     data = validate_static_files()
     validate_scenarios(data)
     validate_mock_data(data)
+    validate_benchmark_cases()
     validate_no_pii()
 
     if errors:

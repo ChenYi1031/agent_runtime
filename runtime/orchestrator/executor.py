@@ -243,6 +243,7 @@ def run_task(run_id: str) -> None:
                 events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
                                         payload={"from": "RUNNING", "to": final_status})
     finally:
+        heartbeat_stop.set()  # 崩溃/异常退出也停心跳，否则僵尸心跳永久续租，接管者拿不到租约
         session.close()
 
 

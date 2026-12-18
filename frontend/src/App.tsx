@@ -2,6 +2,7 @@ import { Link, Route, Routes, useNavigate } from "react-router-dom";
 import { Layout, Select, Space, Typography } from "antd";
 import TaskList from "./pages/TaskList";
 import TaskDetail from "./pages/TaskDetail";
+import BenchmarkBoard from "./pages/BenchmarkBoard";
 import { DEMO_USERS, useIdentity } from "./store";
 
 const { Header, Content } = Layout;
@@ -19,6 +20,7 @@ export default function App() {
             Agent Runtime
           </Typography.Title>
           <Link to="/" style={{ color: "#9fb4ff" }}>任务</Link>
+          <Link to="/benchmark" style={{ color: "#9fb4ff" }}>Benchmark</Link>
         </Space>
         <Space>
           <span style={{ color: "#8ca6ff", fontSize: 12 }}>demo 身份（dev 便捷头）</span>
@@ -33,6 +35,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TaskList />} />
           <Route path="/tasks/:runId" element={<TaskDetail />} />
+          <Route path="/benchmark" element={<BenchmarkBoard />} />
         </Routes>
       </Content>
     </Layout>

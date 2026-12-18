@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from runtime import config
 from runtime.db import SessionLocal, init_db
 from runtime.models import AclRule, Customer, HarnessConfig, ScenarioTemplate, Tenant, ToolRegistry, User
+from runtime.benchmark.models import BenchmarkCase
 
 
 def _rows(seed: Path, name: str) -> list[dict]:
@@ -55,6 +56,13 @@ def load_seed(session: Session) -> None:
             allowed_tools=definition["allowed_tools"],
             write_policy=definition["write_policy"],
             frozen_at=datetime.now(timezone.utc),
+        ))
+
+    for row in _rows(seed, "benchmark_cases.json"):
+        session.add(BenchmarkCase(
+            case_id=row["case_id"], version=row["version"], bucket=row["bucket"],
+            prompt=row["prompt"], input=row["input"], expected=row["expected"],
+            scenario_id=row["scenario_id"], fault_injection=row.get("fault_injection"),
         ))
 
     harness_dir = seed / "harness"

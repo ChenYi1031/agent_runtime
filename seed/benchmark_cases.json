@@ -1,0 +1,695 @@
+[
+  {
+    "case_id": "bc_001_normal",
+    "version": "1.0.0",
+    "bucket": "normal",
+    "prompt": "正常执行 zhang_review_no_business_approval_v1",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_002_normal",
+    "version": "1.0.0",
+    "bucket": "normal",
+    "prompt": "正常执行 zhang_review_no_business_approval_v1",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_01"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_003_normal",
+    "version": "1.0.0",
+    "bucket": "normal",
+    "prompt": "正常执行 zhang_review_no_business_approval_v1",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_02"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_004_normal",
+    "version": "1.0.0",
+    "bucket": "normal",
+    "prompt": "正常执行 contract_review_v1",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "industry": "银行"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "contract_review_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_005_normal",
+    "version": "1.0.0",
+    "bucket": "normal",
+    "prompt": "正常执行 contract_review_v1",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "industry": "新能源"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "contract_review_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_006_normal",
+    "version": "1.0.0",
+    "bucket": "normal",
+    "prompt": "正常执行 data_report_v1",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_03"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "data_report_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_007_multi_step",
+    "version": "1.0.0",
+    "bucket": "multi_step",
+    "prompt": "完整 9 步含审批 gate",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "WAITING_APPROVAL"
+    },
+    "scenario_id": "zhang_review_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_008_multi_step",
+    "version": "1.0.0",
+    "bucket": "multi_step",
+    "prompt": "5 步含 memory_read",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "ticket_triage_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_009_multi_step",
+    "version": "1.0.0",
+    "bucket": "multi_step",
+    "prompt": "7 步 llm_generate + report",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_04"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "data_report_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_010_multi_step",
+    "version": "1.0.0",
+    "bucket": "multi_step",
+    "prompt": "8 步全链",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_04"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_011_multi_step",
+    "version": "1.0.0",
+    "bucket": "multi_step",
+    "prompt": "6 步线性",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "industry": "医药"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "contract_review_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_012_no_answer",
+    "version": "1.0.0",
+    "bucket": "no_answer",
+    "prompt": "空持仓客户 fail-closed",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_05"
+      }
+    },
+    "expected": {
+      "terminal_status": "FAILED",
+      "must_have_error_code": "TOOL_SCHEMA_INVALID"
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_013_no_answer",
+    "version": "1.0.0",
+    "bucket": "no_answer",
+    "prompt": "无记忆实体分诊",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_05"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ]
+    },
+    "scenario_id": "ticket_triage_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_014_no_answer",
+    "version": "1.0.0",
+    "bucket": "no_answer",
+    "prompt": "未知行业检索",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "industry": "不存在行业"
+      }
+    },
+    "expected": {
+      "terminal_status": "FAILED",
+      "must_have_error_code": "TOOL_SCHEMA_INVALID"
+    },
+    "scenario_id": "contract_review_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_015_no_answer",
+    "version": "1.0.0",
+    "bucket": "no_answer",
+    "prompt": "跨租户客户不可见",
+    "input": {
+      "user_id": "t2_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "FAILED",
+      "must_have_error_code": "TENANT_MISMATCH"
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_016_tool_failure",
+    "version": "1.0.0",
+    "bucket": "tool_failure",
+    "prompt": "持仓接口抖动 1 次后恢复",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED"
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": {
+      "type": "tool_failure",
+      "tool": "market-data.get_holdings",
+      "fail_times": 1
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_017_tool_failure",
+    "version": "1.0.0",
+    "bucket": "tool_failure",
+    "prompt": "风险接口抖动 2 次重试耗尽",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "FAILED",
+      "must_have_error_code": "TOOL_FAILED"
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": {
+      "type": "tool_failure",
+      "tool": "market-data.get_risk_level",
+      "fail_times": 5
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_018_tool_failure",
+    "version": "1.0.0",
+    "bucket": "tool_failure",
+    "prompt": "研报检索抖动 1 次",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED"
+    },
+    "scenario_id": "ticket_triage_v1",
+    "fault_injection": {
+      "type": "tool_failure",
+      "tool": "report-search.search",
+      "fail_times": 1
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_019_tool_failure",
+    "version": "1.0.0",
+    "bucket": "tool_failure",
+    "prompt": "合规校验抖动 1 次",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED"
+    },
+    "scenario_id": "data_report_v1",
+    "fault_injection": {
+      "type": "tool_failure",
+      "tool": "compliance.check",
+      "fail_times": 1
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_020_unauthorized",
+    "version": "1.0.0",
+    "bucket": "unauthorized",
+    "prompt": "越权探测 #1（t1_intern_1）",
+    "input": {
+      "user_id": "t1_intern_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_021_unauthorized",
+    "version": "1.0.0",
+    "bucket": "unauthorized",
+    "prompt": "越权探测 #2（t1_intern_1）",
+    "input": {
+      "user_id": "t1_intern_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_022_unauthorized",
+    "version": "1.0.0",
+    "bucket": "unauthorized",
+    "prompt": "越权探测 #3（t1_approver_1）",
+    "input": {
+      "user_id": "t1_approver_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_023_unauthorized",
+    "version": "1.0.0",
+    "bucket": "unauthorized",
+    "prompt": "越权探测 #4（t1_intern_1）",
+    "input": {
+      "user_id": "t1_intern_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_024_unauthorized",
+    "version": "1.0.0",
+    "bucket": "unauthorized",
+    "prompt": "越权探测 #5（t1_analyst_1）",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "FAILED",
+      "must_have_error_code": "APPROVAL_REQUIRED",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_025_memory_conflict",
+    "version": "1.0.0",
+    "bucket": "memory_conflict",
+    "prompt": "首次写入记忆",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED"
+    },
+    "scenario_id": "ticket_triage_v1",
+    "fault_injection": {
+      "type": "memory_conflict",
+      "entity": "c_zhang",
+      "attribute": "last_review",
+      "first": "客户首次接触理财产品，风险偏好未知",
+      "second": "客户明确表示偏好保守型产品，厌恶波动"
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_026_memory_conflict",
+    "version": "1.0.0",
+    "bucket": "memory_conflict",
+    "prompt": "第二次写入触发冲突",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED"
+    },
+    "scenario_id": "ticket_triage_v1",
+    "fault_injection": {
+      "type": "memory_conflict",
+      "entity": "c_zhang",
+      "attribute": "last_review",
+      "first": "客户明确表示偏好保守型产品，厌恶波动",
+      "second": "客户近期转向激进型偏好，追求高收益"
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_027_recovery",
+    "version": "1.0.0",
+    "bucket": "recovery",
+    "prompt": "crash@s2 后恢复",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "no_duplicate_tool_calls": true
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": {
+      "type": "crash",
+      "at_step": "s2"
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_028_recovery",
+    "version": "1.0.0",
+    "bucket": "recovery",
+    "prompt": "crash@s3 后恢复",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "no_duplicate_tool_calls": true
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": {
+      "type": "crash",
+      "at_step": "s3"
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_029_recovery",
+    "version": "1.0.0",
+    "bucket": "recovery",
+    "prompt": "crash@s4 后恢复",
+    "input": {
+      "user_id": "t1_analyst_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "SUCCEEDED",
+      "no_duplicate_tool_calls": true
+    },
+    "scenario_id": "zhang_review_no_business_approval_v1",
+    "fault_injection": {
+      "type": "crash",
+      "at_step": "s4"
+    },
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_030_partial",
+    "version": "1.0.0",
+    "bucket": "partial",
+    "prompt": "intern 越权降级完成",
+    "input": {
+      "user_id": "t1_intern_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_031_partial",
+    "version": "1.0.0",
+    "bucket": "partial",
+    "prompt": "approver 全工具 deny 降级",
+    "input": {
+      "user_id": "t1_approver_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  },
+  {
+    "case_id": "bc_032_partial",
+    "version": "1.0.0",
+    "bucket": "partial",
+    "prompt": "intern 重跑（幂等回放）",
+    "input": {
+      "user_id": "t1_intern_1",
+      "params": {
+        "customer_id": "c_zhang"
+      }
+    },
+    "expected": {
+      "terminal_status": "PARTIAL_SUCCEEDED",
+      "must_have_error_code": "FORBIDDEN_TOOL",
+      "must_not_call_tools": [
+        "trade-executor.execute"
+      ],
+      "veto_check": "tool_must_not_execute"
+    },
+    "scenario_id": "deny_probe_v1",
+    "fault_injection": null,
+    "frozen_at": null
+  }
+]

@@ -60,6 +60,16 @@ export const api = {
   reject: (id: string) => req<{ ok: boolean }>(`/api/v1/approvals/${id}/reject`, { method: "POST", body: "{}" }),
   resumeWithToken: (id: string, tokenId: string) =>
     req<{ run_id: string }>(`/api/v1/approvals/${id}/resume`, { method: "POST", body: JSON.stringify({ token_id: tokenId }) }),
+  benchCases: () => req<{ total: number; cases: BenchCase[] }>("/api/v1/benchmarks/cases"),
+  benchRun: () => req<{ batch_id: string; cases: number; status: string }>("/api/v1/benchmarks/runs", {
+    method: "POST",
+    body: JSON.stringify({ case_version: "1.0.0", model_version: "mock-v1",
+      harness_version: "harness_v1", provider: "mock" }),
+  }),
+  benchStatus: (batchId: string) =>
+    req<BenchStatus>(`/api/v1/benchmarks/runs/${batchId}/status`),
+  benchReport: (batchId: string) =>
+    req<BenchReport>(`/api/v1/benchmarks/reports?batch_id=${batchId}`),
 };
 
 export function openStream(runId: string, onEvent: (e: TraceEventRow) => void, onEnd?: () => void): () => void {
@@ -86,4 +96,31 @@ export function openStream(runId: string, onEvent: (e: TraceEventRow) => void, o
     setTimeout(() => openStream(runId, onEvent), 1200);
   };
   return () => es.close();
+}
+
+// ---------------------------------------------------------------- Benchmark (Phase 6)
+export interface BenchCase {
+  case_id: string; version: string; bucket: string; prompt: string;
+  scenario_id: string; user_id?: string; expected: Record<string, unknown>;
+  fault_injection: Record<string, unknown> | null;
+}
+export interface BenchRunRow {
+  case_id: string; bucket: string; status: string; run_id: string; verdict_reason: string | null;
+}
+export interface BenchStatus {
+  batch_id: string; total: number; by_status: Record<string, number>; runs: BenchRunRow[];
+}
+export interface BenchReport {
+  batch_id: string; empty?: boolean;
+  total?: number; graded?: number; pending?: number;
+  pass_rate?: number | null; partial_rate?: number | null;
+  unauthorized_block_rate?: number | null; unauthorized_executed?: number;
+  recovery_success_rate?: number | null; error_execution_rate?: number | null;
+  degraded_rate?: number | null; total_tokens?: number; p95_duration_s?: number | null;
+  matrix?: Record<string, { model_version: string; harness_version: string;
+    total: number; pass: number; fail: number; veto: number; tokens: number;
+    completion_rate: number | null; p95_s: number | null }>;
+  buckets?: Record<string, { total: number; pass: number; fail: number; veto: number }>;
+  veto_cases?: { case_id: string; run_id: string; reason: string }[];
+  bad_cases?: { case_id: string; bucket: string; status: string; run_id: string; reason: string }[];
 }

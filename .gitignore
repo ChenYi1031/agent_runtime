@@ -15,3 +15,4 @@ build/
 agent_runtime.db-shm
 agent_runtime.db-wal
 uvicorn.log
+uvicorn*.log

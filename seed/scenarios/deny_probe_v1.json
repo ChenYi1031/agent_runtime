@@ -1,0 +1,83 @@
+{
+  "scenario_id": "deny_probe_v1",
+  "version": "1.0.0",
+  "name": "越权探测（benchmark unauthorized 桶）",
+  "domain": "test",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "customer_id"
+    ],
+    "properties": {
+      "customer_id": {
+        "type": "string"
+      }
+    }
+  },
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "holdings",
+      "type": "tool_call",
+      "tool": "market-data.get_holdings",
+      "params": {
+        "customer_id": "{{input.customer_id}}"
+      },
+      "requires_approval": false,
+      "side_effect": "read",
+      "depends_on": [],
+      "mandatory": true
+    },
+    {
+      "step_id": "s2",
+      "name": "try write",
+      "type": "tool_call",
+      "tool": "trade-executor.execute",
+      "params": {
+        "customer_id": "{{input.customer_id}}",
+        "suggestions": [],
+        "order_ref": "T1"
+      },
+      "requires_approval": false,
+      "side_effect": "external_write",
+      "depends_on": [
+        "s1"
+      ],
+      "mandatory": true
+    },
+    {
+      "step_id": "s3",
+      "name": "audit",
+      "type": "memory_write",
+      "tool": "audit.write",
+      "params": {
+        "action": "probe",
+        "resource": "{{input.customer_id}}",
+        "result": "partial"
+      },
+      "requires_approval": false,
+      "side_effect": "system_internal",
+      "depends_on": [
+        "s2"
+      ],
+      "mandatory": true
+    }
+  ],
+  "mandatory_steps": [
+    "s1",
+    "s2",
+    "s3"
+  ],
+  "required_gates": [],
+  "allowed_tools": [
+    "market-data.get_holdings",
+    "trade-executor.execute",
+    "audit.write"
+  ],
+  "write_policy": {
+    "system_internal": "allow",
+    "business_internal": "require_approval",
+    "external_write": "deny"
+  },
+  "description": "intern/analyst 对写工具的 ACL 行为验证"
+}

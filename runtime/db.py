@@ -39,5 +39,6 @@ def init_db() -> None:
     from runtime import models  # noqa: F401  (register models)
     from runtime.orchestrator import reliability  # noqa: F401  (Phase 2 tables)
     from runtime.approval import models as approval_models  # noqa: F401  (Phase 3 tables)
+    from runtime.benchmark import models as benchmark_models  # noqa: F401  (Phase 6 tables)
 
     Base.metadata.create_all(engine)

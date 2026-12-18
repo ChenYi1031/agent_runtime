@@ -5,12 +5,14 @@ from fastapi import FastAPI
 
 from runtime import config
 from runtime.api.tasks import router
+from runtime.api.catalog import router as catalog_router
 from runtime.bootstrap import run_bootstrap
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Agent Runtime", version="0.1.0")
     app.include_router(router)
+    app.include_router(catalog_router)
 
     @app.on_event("startup")
     def _startup() -> None:

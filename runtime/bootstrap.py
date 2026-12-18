@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from runtime import config
 from runtime.db import SessionLocal, init_db
-from runtime.models import AclRule, Customer, ScenarioTemplate, Tenant, ToolRegistry, User
+from runtime.models import AclRule, Customer, HarnessConfig, ScenarioTemplate, Tenant, ToolRegistry, User
 
 
 def _rows(seed: Path, name: str) -> list[dict]:
@@ -56,6 +56,14 @@ def load_seed(session: Session) -> None:
             write_policy=definition["write_policy"],
             frozen_at=datetime.now(timezone.utc),
         ))
+
+    harness_dir = seed / "harness"
+    if harness_dir.exists():
+        for path in sorted(harness_dir.glob("*.json")):
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            session.add(HarnessConfig(
+                name=payload["name"], version=payload["version"], config=payload,
+            ))
 
 
 def run_bootstrap() -> None:

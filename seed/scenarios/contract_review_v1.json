@@ -1,0 +1,180 @@
+{
+  "scenario_id": "contract_review_v1",
+  "version": "1.0.0",
+  "name": "合同条款审查（线性只读）",
+  "domain": "legal_review",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "industry"
+    ],
+    "properties": {
+      "industry": {
+        "type": "string"
+      }
+    }
+  },
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "检索条款库",
+      "type": "tool_call",
+      "tool": "report-search.search",
+      "params": {
+        "industry": "{{input.industry}}",
+        "limit": 3
+      },
+      "requires_approval": false,
+      "side_effect": "read",
+      "depends_on": [],
+      "max_retries": 2,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s2",
+      "name": "取条款详情",
+      "type": "tool_call",
+      "tool": "report-search.get_detail",
+      "params": {
+        "report_id": "{{steps.s1.output.reports[0].report_id}}"
+      },
+      "requires_approval": false,
+      "side_effect": "read",
+      "depends_on": [
+        "s1"
+      ],
+      "max_retries": 2,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s3",
+      "name": "条款摘要",
+      "type": "llm_generate",
+      "tool": null,
+      "params": {
+        "report_id": "{{steps.s2.output.report_id}}",
+        "industry": "{{input.industry}}"
+      },
+      "requires_approval": false,
+      "side_effect": "none",
+      "depends_on": [
+        "s2"
+      ],
+      "max_retries": 1,
+      "timeout_s": 60,
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "summary"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "clause_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "mandatory": true,
+      "generator": "clause_summary"
+    },
+    {
+      "step_id": "s4",
+      "name": "风险点识别",
+      "type": "llm_generate",
+      "tool": null,
+      "params": {
+        "industry": "{{input.industry}}",
+        "summary": "{{steps.s3.output.summary}}"
+      },
+      "requires_approval": false,
+      "side_effect": "none",
+      "depends_on": [
+        "s3"
+      ],
+      "max_retries": 1,
+      "timeout_s": 60,
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "risk_points"
+        ],
+        "properties": {
+          "risk_points": {
+            "type": "array"
+          }
+        }
+      },
+      "mandatory": true,
+      "generator": "risk_points"
+    },
+    {
+      "step_id": "s5",
+      "name": "合规校验",
+      "type": "validate",
+      "tool": "compliance.check",
+      "params": {
+        "suggestions": "{{steps.s4.output.risk_points}}",
+        "risk_level": "conservative"
+      },
+      "requires_approval": false,
+      "side_effect": "none",
+      "depends_on": [
+        "s4"
+      ],
+      "max_retries": 1,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s6",
+      "name": "写入审计",
+      "type": "memory_write",
+      "tool": "audit.write",
+      "params": {
+        "action": "contract_reviewed",
+        "resource": "{{input.industry}}",
+        "result": "final"
+      },
+      "requires_approval": false,
+      "side_effect": "system_internal",
+      "depends_on": [
+        "s5"
+      ],
+      "max_retries": 1,
+      "timeout_s": 30,
+      "mandatory": true
+    }
+  ],
+  "mandatory_steps": [
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6"
+  ],
+  "required_gates": [
+    "s5:compliance",
+    "s6:audit"
+  ],
+  "allowed_tools": [
+    "report-search.search",
+    "report-search.get_detail",
+    "compliance.check",
+    "audit.write"
+  ],
+  "has_draft_approval": false,
+  "write_policy": {
+    "system_internal": "allow",
+    "business_internal": "require_approval",
+    "external_write": "deny"
+  },
+  "guards": {
+    "max_steps": 20,
+    "max_wall_time_s": 1800
+  }
+}

@@ -1,0 +1,203 @@
+{
+  "scenario_id": "data_report_v1",
+  "version": "1.0.0",
+  "name": "数据报告生成（llm_generate + report 落库）",
+  "domain": "data_report",
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "customer_id"
+    ],
+    "properties": {
+      "customer_id": {
+        "type": "string"
+      }
+    }
+  },
+  "steps": [
+    {
+      "step_id": "s1",
+      "name": "取持仓",
+      "type": "tool_call",
+      "tool": "market-data.get_holdings",
+      "params": {
+        "customer_id": "{{input.customer_id}}"
+      },
+      "requires_approval": false,
+      "side_effect": "read",
+      "depends_on": [],
+      "max_retries": 2,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s2",
+      "name": "取风险等级",
+      "type": "tool_call",
+      "tool": "market-data.get_risk_level",
+      "params": {
+        "customer_id": "{{input.customer_id}}"
+      },
+      "requires_approval": false,
+      "side_effect": "read",
+      "depends_on": [
+        "s1"
+      ],
+      "max_retries": 2,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s3",
+      "name": "取行业研报",
+      "type": "tool_call",
+      "tool": "report-search.search",
+      "params": {
+        "industry": "{{steps.s1.output.top_industry}}",
+        "limit": 2
+      },
+      "requires_approval": false,
+      "side_effect": "read",
+      "depends_on": [
+        "s2"
+      ],
+      "max_retries": 2,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s4",
+      "name": "数据摘要",
+      "type": "llm_generate",
+      "tool": null,
+      "params": {
+        "customer_id": "{{input.customer_id}}",
+        "total_market_value": "{{steps.s1.output.total_market_value}}",
+        "risk_level": "{{steps.s2.output.risk_level}}"
+      },
+      "requires_approval": false,
+      "side_effect": "none",
+      "depends_on": [
+        "s3"
+      ],
+      "max_retries": 1,
+      "timeout_s": 60,
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "data_summary"
+        ],
+        "properties": {
+          "data_summary": {
+            "type": "string"
+          },
+          "metrics": {
+            "type": "object"
+          }
+        }
+      },
+      "mandatory": true,
+      "generator": "data_summary"
+    },
+    {
+      "step_id": "s5",
+      "name": "报告草稿",
+      "type": "llm_generate",
+      "tool": null,
+      "params": {
+        "customer_id": "{{input.customer_id}}",
+        "data_summary": "{{steps.s4.output.data_summary}}"
+      },
+      "requires_approval": false,
+      "side_effect": "none",
+      "depends_on": [
+        "s4"
+      ],
+      "max_retries": 1,
+      "timeout_s": 60,
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "report_draft"
+        ],
+        "properties": {
+          "report_draft": {
+            "type": "object"
+          },
+          "report_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "mandatory": true,
+      "generator": "report_draft"
+    },
+    {
+      "step_id": "s6",
+      "name": "合规校验",
+      "type": "validate",
+      "tool": "compliance.check",
+      "params": {
+        "suggestions": [],
+        "risk_level": "{{steps.s2.output.risk_level}}"
+      },
+      "requires_approval": false,
+      "side_effect": "none",
+      "depends_on": [
+        "s5"
+      ],
+      "max_retries": 1,
+      "timeout_s": 30,
+      "mandatory": true
+    },
+    {
+      "step_id": "s7",
+      "name": "写入审计",
+      "type": "memory_write",
+      "tool": "audit.write",
+      "params": {
+        "action": "data_report_finalized",
+        "resource": "{{input.customer_id}}",
+        "result": "final"
+      },
+      "requires_approval": false,
+      "side_effect": "system_internal",
+      "depends_on": [
+        "s6"
+      ],
+      "max_retries": 1,
+      "timeout_s": 30,
+      "mandatory": true
+    }
+  ],
+  "mandatory_steps": [
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6",
+    "s7"
+  ],
+  "required_gates": [
+    "s6:compliance",
+    "s7:audit"
+  ],
+  "allowed_tools": [
+    "market-data.get_holdings",
+    "market-data.get_risk_level",
+    "report-search.search",
+    "compliance.check",
+    "audit.write"
+  ],
+  "has_draft_approval": false,
+  "write_policy": {
+    "system_internal": "allow",
+    "business_internal": "require_approval",
+    "external_write": "deny"
+  },
+  "guards": {
+    "max_steps": 20,
+    "max_wall_time_s": 1800
+  }
+}

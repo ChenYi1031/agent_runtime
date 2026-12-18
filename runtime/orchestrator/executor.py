@@ -29,10 +29,13 @@ from runtime.scenarios.loader import load_template, topological_order
 from runtime.tools import gateway
 from runtime.tools.gateway import ToolError
 from runtime.tools.normalize import args_digest
+from runtime.tools.structured import LowConfidenceParse, parse_structured
 
 log = logging.getLogger("executor")
 
-VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
+VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.\[\]]+)\s*\}\}")
+# path 片段：name 或 name[idx]（数组下标，如 steps.s1.output.reports[0].report_id）
+_PART_RE = re.compile(r"^([A-Za-z0-9_]+)((?:\[\d+\])*)$")
 
 _active_threads: set[str] = set()
 _lock = threading.Lock()
@@ -54,10 +57,14 @@ def interpolate(params: Any, context: dict) -> Any:
     def resolve(path: str) -> Any:
         node: Any = context
         for part in path.split("."):
-            if isinstance(node, dict) and part in node:
-                node = node[part]
-            else:
+            match = _PART_RE.match(part)
+            if not match or not isinstance(node, dict) or match.group(1) not in node:
                 raise UnresolvedVariable(path)
+            node = node[match.group(1)]
+            for index in re.findall(r"\[(\d+)\]", match.group(2) or ""):
+                if not isinstance(node, list) or int(index) >= len(node):
+                    raise UnresolvedVariable(path)
+                node = node[int(index)]
         if node is None:
             raise UnresolvedVariable(path)
         return node
@@ -248,6 +255,7 @@ def _dispatch_step(session: Session, task: Task, step: dict, params: dict, conte
         call = gateway.call_tool(
             session, tenant_id=task.tenant_id, role=_role_of(session, task),
             tool_name=step["tool"], tool_args=params, ctx=ctx,
+            max_retries=int(step.get("max_retries", 0)),
         )
         result = call["result"]
         events_mod.append_event(session, task.tenant_id, task.id, "tool_call", step_id=step["step_id"],
@@ -259,7 +267,12 @@ def _dispatch_step(session: Session, task: Task, step: dict, params: dict, conte
         return {"args_digest": call["args_digest"], **result}
 
     if stype == "llm_generate":
-        return _mock_llm_generate(session, task, step, params)
+        raw = _mock_llm_generate(session, task, step, params)
+        # 结构化输出契约 + 三级解析降级 (FR-12)：raw_parse -> json_repair -> fallback
+        return _parse_structured_or_fail(step, raw)
+
+    if stype == "memory_read":
+        return _memory_read(session, task, step, params)
 
     if stype == "approval_gate":
         return _approval_gate(session, task, step, params)
@@ -268,7 +281,47 @@ def _dispatch_step(session: Session, task: Task, step: dict, params: dict, conte
         # 系统内部写由系统 Worker 身份执行（PRD 2: system 角色），审计记录仍挂原发起人
         return _system_write(session, task, step, params, {**ctx, "role": "system"})
 
-    raise ToolError("TOOL_FAILED", f"step type {stype} not supported in Phase 0")
+    raise ToolError("TOOL_FAILED", f"step type {stype} not supported")
+
+
+def _parse_structured_or_fail(step: dict, raw: Any) -> dict:
+    schema = step.get("output_schema")
+    try:
+        parsed = parse_structured(raw, schema)
+    except LowConfidenceParse as exc:
+        raise ToolError("LOW_CONFIDENCE_PARSE", str(exc)) from None
+    result = parsed["value"]
+    if isinstance(result, dict):
+        result = {**result, "parse_level": parsed["level"]}
+    return result
+
+
+def _memory_read(session: Session, task: Task, step: dict, params: dict) -> dict:
+    """memory_read: 检索长期记忆（Phase 1a 最小实现；pgvector 在 Phase 4）。
+
+    强制 tenant 过滤 (FR-30)；查不到返回空结果而非报错（首跑无历史是常态）。
+    """
+    from runtime.models import Memory
+
+    entity = str(params.get("entity", ""))
+    attribute = params.get("attribute")
+    query = session.query(Memory).filter(
+        Memory.tenant_id == task.tenant_id,
+        Memory.superseded_by.is_(None),
+    )
+    if entity:
+        query = query.filter(Memory.entity == entity)
+    if attribute:
+        query = query.filter(Memory.attribute == attribute)
+    rows = query.order_by(Memory.importance.desc()).limit(int(params.get("top_k", 5))).all()
+    return {
+        "memories": [
+            {"entity": m.entity, "attribute": m.attribute, "content": m.content,
+             "importance": m.importance, "version": m.version}
+            for m in rows
+        ],
+        "total": len(rows),
+    }
 
 
 def _role_of(session: Session, task: Task) -> str:
@@ -281,9 +334,35 @@ def _role_of(session: Session, task: Task) -> str:
 # ---- s6a/s5: deterministic mock LLM generation (PRD 5.5, Phase 0 不接 LLM)
 
 def _mock_llm_generate(session: Session, task: Task, step: dict, params: dict) -> dict:
-    if step["step_id"] == "s6a":
+    """确定性 mock 生成器（Phase 1a 不接 LLM，Phase 1b 换真实 LLM）。
+
+    按 step.generator 字段分发给注册的 mock 生成器；框架不认业务语义。
+    """
+    generator = step.get("generator", "generic")
+    if generator == "suggest_draft":
         return _mock_suggest_draft(task, params)
-    return _mock_report_draft(session, task, params)
+    if generator == "report_draft":
+        return _mock_report_draft(session, task, params)
+    if generator == "data_summary":
+        return {
+            "data_summary": f"客户 {params.get('customer_id')} 总市值 {params.get('total_market_value')}，风险等级 {params.get('risk_level')}",
+            "metrics": {"total_market_value": params.get("total_market_value"),
+                        "risk_level": params.get("risk_level")},
+        }
+    if generator == "clause_summary":
+        return {"summary": f"{params.get('industry')} 相关条款摘要（mock）：核心义务、违约责任、终止条件已核对。",
+                "clause_count": 6}
+    if generator == "risk_points":
+        return {"risk_points": [
+            {"point": "违约金比例上限未约定", "severity": "medium", "ratio": 0.1},
+            {"point": "争议解决条款缺失", "severity": "low", "ratio": 0.05},
+        ]}
+    if generator == "triage":
+        return {"ticket_type": "account_service", "priority": "medium",
+                "assigned_queue": "general",
+                "based_on_history": params.get("history")}
+    # generic 兜底：透传输入作为最小结构化输出
+    return {"result": "ok", "echo": params}
 
 
 def _mock_suggest_draft(task: Task, params: dict) -> dict:
@@ -332,14 +411,18 @@ def _finalize_report(session: Session, task: Task, params: dict, compliance_resu
         .order_by(Report.report_version.desc())
         .first()
     )
-    if report is None:
-        raise ToolError("TOOL_FAILED", "report draft missing: s5 did not run")
 
     if not compliance_result.get("passed"):
-        report.status = "invalid"
-        session.commit()
+        if report is not None:
+            report.status = "invalid"
+            session.commit()
         raise ToolError("COMPLIANCE_FAILED",
                         "compliance violations: " + json.dumps(compliance_result.get("violations", []), ensure_ascii=False))
+
+    # 无 report 草稿的模板（如 contract_review）：validate 只做校验，不 finalize
+    if report is None:
+        return {"passed": True, "violations": [], "report_finalized": False,
+                "args_digest": args_digest_value}
 
     # 无业务审批模板：status=final、executed=false、审批字段为 null 合法（PRD 10.3）
     report.status = "final"

@@ -2,9 +2,11 @@
 
 企业级 Agent Runtime 平台（PRD 见 `PRD.md`）。
 
-## 当前进度：Phase 0 已完成
+## 当前进度：Phase 1a 已完成
 
-通用场景模板加载 + 状态机 + 事件流 + mock deny + pause/resume/cancel。
+通用场景模板加载 + 状态机 + 事件流 + mock deny + pause/resume/cancel
++ 变量插值（fail-closed/数组下标）+ 工具网关（重试/输出限制）+ 结构化输出三级降级
++ 角色裁剪工具列表/工具注册/场景/Harness 配置 API + 5 个内置模板。
 详细开发基线见 `PRD.md`，踩坑归档见 `docs/lessons-learned.md`。
 
 ## 快速开始
@@ -20,7 +22,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（32 条）
+# 运行测试（67 条）
 .venv\Scripts\python -m pytest tests -q
 ```
 
@@ -54,7 +56,20 @@ scripts/            # validate_seed.py / generate_mock_data.py
 docs/               # 踩坑归档
 ```
 
-## 内置场景（Phase 0）
+## 内置场景（Phase 0+1a）
 
 - `zhang_review_no_business_approval_v1`：8 步无审批，终态 SUCCEEDED，报告 final/executed=false
 - `zhang_review_v1`：9 步完整版，s6b 审批 gate 停 WAITING_APPROVAL（审批流 Phase 3）
+- `contract_review_v1`：6 步线性只读（含数组下标插值）
+- `ticket_triage_v1`：5 步线性 + memory_read
+- `data_report_v1`：7 步 llm_generate + report 落库
+
+## Phase 1a 新增 API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/tools?user_id=` | 当前角色可见工具（ACL 裁剪，deny 不暴露） |
+| POST | `/api/v1/tools/register` | 注册工具版本（admin） |
+| GET | `/api/v1/scenarios` | 场景模板列表 |
+| GET | `/api/v1/harness/configs` | Harness 配置列表 |
+| POST | `/api/v1/harness/configs` | 新建 Harness 版本（admin） |

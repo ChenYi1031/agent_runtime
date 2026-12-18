@@ -44,3 +44,23 @@
 - **现象**：ad-hoc 脚本直接 `TestClient(app)` 报 `no such table: user`。
 - **根因**：不进 context manager 的 `TestClient` 不会触发 FastAPI startup 事件，`run_bootstrap` 没跑。
 - **教训**：初始化逻辑不要只挂在 startup 钩子上；测试/脚本路径提供显式 `run_bootstrap()` 入口（现在 pytest conftest 显式调用）。
+
+## Phase 1a（2026-12-18）
+
+### 8. validate 步骤与报告 finalize 耦合
+- **现象**：`contract_review_v1`（无 report 落库步骤）在合规校验步骤 TOOL_FAILED。
+- **根因**：`_finalize_report` 假定 validate 步骤前必有 report 草稿（zhang 模板特有 s5 report_draft），查不到就抛错——把"合规校验"和"报告 finalize"两个概念耦合在了一起。
+- **修复**：无 report 草稿时 validate 只返回校验结果；有草稿才 finalize。
+- **教训**：通用模板里，步骤的"副作用"（finalize 落库）必须由模板显式声明（如独立步骤类型），不能隐式绑定在步骤类型上。
+
+### 9. SQLite 默认 journal 模式下多线程读写互卡
+- **现象**：测试数量增加后，全量跑偶发任务状态轮询超时；单文件跑又全过。
+- **根因**：SQLite 默认 rollback journal 模式下写锁排他读；executor 后台线程频繁 commit 会阻塞 API 线程读，负载上升后 5s busy timeout 不够。
+- **修复**：连接时设 `PRAGMA journal_mode=WAL` + `busy_timeout=10000`；全量测试 24.6s → 5.9s，且 3 次连跑稳定。
+- **教训**：**任何 SQLite + 多线程（后台 worker + HTTP）的组合，WAL 应是默认配置**，不是可选项。Phase 2 切 Postgres 后此问题消失，但 Demo 阶段所有本地验证都受益。
+
+### 10. mock LLM 分发不能依赖 step_id 约定
+- **现象**：新模板的 llm_generate 步骤走到 zhang 模板专用的 report 草稿生成器，输出 schema 校验失败。
+- **根因**：`_mock_llm_generate` 用 `step_id == "s6a"` 判断走哪个 mock 生成器——step_id 是模板作者的自由，不是框架契约。
+- **修复**：模板 llm_generate 步骤显式声明 `generator` 字段，框架按注册名分发；框架不认业务语义。
+- **教训**：**框架只能依赖模板里显式声明的契约字段，永远不要依赖模板作者对 step_id 的命名习惯**（PRD 5.1"框架不认业务"的延伸）。

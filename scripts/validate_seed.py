@@ -121,6 +121,33 @@ def validate_scenarios(data):
     zhang_no = load(SCENARIOS / "zhang_review_no_business_approval_v1.json")
     zhang_full = load(SCENARIOS / "zhang_review_v1.json")
 
+    # 通用校验：seed/scenarios 下全部模板
+    generic = {}
+    for path in sorted(SCENARIOS.glob("*.json")):
+        scen = load(path)
+        if scen is None:
+            continue
+        sid = scen.get("scenario_id", path.name)
+        steps = scen.get("steps", [])
+        step_ids = [s.get("step_id") for s in steps]
+        check(len(step_ids) == len(set(step_ids)) and all(step_ids), f"{sid}: bad step ids")
+        id_set = set(step_ids)
+        for s in steps:
+            check(s.get("type") in allowed_types, f"{sid}/{s.get('step_id')}: bad type {s.get('type')}")
+            if s.get("type") == "llm_generate":
+                check(bool(s.get("generator")), f"{sid}/{s.get('step_id')}: llm_generate needs generator")
+            if s.get("tool"):
+                check(s["tool"] in tools, f"{sid}/{s.get('step_id')}: unknown tool {s['tool']}")
+                allowed = set(scen.get("allowed_tools") or [])
+                check(not allowed or s["tool"] in allowed,
+                      f"{sid}/{s.get('step_id')}: tool not in allowed_tools")
+            for dep in s.get("depends_on") or []:
+                check(dep in id_set, f"{sid}/{s.get('step_id')}: unknown dep {dep}")
+        check(set(scen.get("mandatory_steps") or []) == id_set, f"{sid}: mandatory_steps mismatch")
+        generic[sid] = scen
+
+    check(len(generic) == 5, f"scenarios: expected 5 templates, got {len(generic)}")
+
     for scen, n_steps, has_gate in ((zhang_no, 8, False), (zhang_full, 9, True)):
         if scen is None:
             continue

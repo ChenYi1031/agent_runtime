@@ -52,6 +52,30 @@ class ToolFailed(ToolError):
         super().__init__("TOOL_FAILED", message)
 
 
+class ToolOutputTooLarge(ToolError):
+    def __init__(self, size: int, limit: int):
+        super().__init__("OUTPUT_TOO_LARGE", f"tool output {size} bytes exceeds limit {limit}")
+
+
+# 错误码可重试性 (PRD 9.3: FORBIDDEN_TOOL 禁止重试)
+NON_RETRYABLE_CODES = {"FORBIDDEN_TOOL", "APPROVAL_REQUIRED", "TOOL_SCHEMA_INVALID",
+                       "TENANT_MISMATCH", "MEMORY_TENANT_MISMATCH"}
+
+# 输出大小限制 (FR-16)
+MAX_OUTPUT_BYTES = 256 * 1024
+
+# 故障注入（测试用）：tool_name -> 剩余失败次数；消耗完自动移除
+_FAULTS: dict[str, int] = {}
+
+
+def inject_failure(tool_name: str, times: int = 1) -> None:
+    _FAULTS[tool_name] = _FAULTS.get(tool_name, 0) + times
+
+
+def clear_faults() -> None:
+    _FAULTS.clear()
+
+
 def _mock_dir() -> Path:
     return config.SEED_DIR / "mock_data"
 
@@ -237,8 +261,12 @@ def call_tool(
     tool_name: str,
     tool_args: dict,
     ctx: dict | None = None,
+    max_retries: int = 0,
 ) -> dict:
     """Execute one tool call through the gateway. Raises ToolError subtypes.
+
+    Retry semantics: only TOOL_FAILED / OUTPUT_TOO_LARGE-style transient errors
+    retry (up to max_retries); ACL/schema/tenant errors never retry (FR-16, 9.3).
 
     Returns {"tool_name", "tool_version", "args", "args_digest", "result"}.
     """
@@ -259,20 +287,30 @@ def call_tool(
     if decision == acl_mod.DENY:
         raise ToolForbidden(tool_name, role)
     if decision == acl_mod.REQUIRE_APPROVAL:
-        # Phase 0: mock deny path — require_approval surfaces as an explicit
+        # Phase 0/1a: mock deny path — require_approval surfaces as an explicit
         # error so the executor can degrade; real approval flow lands in Phase 3.
         raise ToolError("APPROVAL_REQUIRED", f"{tool_name} requires approval for role {role}")
 
-    # 4. dispatch to mock implementation
-    if tool_name in ("audit.write", "memory.write"):
-        result = _SYSTEM_IMPLS[tool_name](tenant_id, dict(tool_args), ctx)
-    else:
-        impl = _IMPLS.get(tool_name)
-        if impl is None:
-            raise ToolFailed(f"no implementation for {tool_name}")
-        result = impl(tenant_id, dict(tool_args))
+    # 4. dispatch to mock implementation with retry on transient failures
+    attempts = max_retries + 1
+    last_error: ToolError | None = None
+    for attempt in range(attempts):
+        try:
+            result = _dispatch_impl(tool_name, tenant_id, dict(tool_args), ctx)
+            break
+        except ToolError as exc:
+            if exc.code in NON_RETRYABLE_CODES:
+                raise
+            last_error = exc
+            if attempt == attempts - 1:
+                raise
+    else:  # pragma: no cover - loop always breaks or raises
+        raise last_error  # type: ignore[misc]
 
-    # 5. sanitize output only (FR-53: sanitize 仅输出)
+    # 5. output size limit + sanitize (FR-53: sanitize 仅输出)
+    size = len(json.dumps(result, ensure_ascii=False, default=str).encode("utf-8"))
+    if size > MAX_OUTPUT_BYTES:
+        raise ToolOutputTooLarge(size, MAX_OUTPUT_BYTES)
     result = sanitize_output(result)
 
     return {
@@ -282,7 +320,22 @@ def call_tool(
         "args": normalized,
         "args_digest": digest,
         "result": result,
+        "attempts": attempt + 1,
     }
+
+
+def _dispatch_impl(tool_name: str, tenant_id: str, args: dict, ctx: dict):
+    if tool_name in _FAULTS and _FAULTS[tool_name] > 0:
+        _FAULTS[tool_name] -= 1
+        if _FAULTS[tool_name] == 0:
+            _FAULTS.pop(tool_name)
+        raise ToolFailed(f"injected failure for {tool_name} (fault injection)")
+    if tool_name in ("audit.write", "memory.write"):
+        return _SYSTEM_IMPLS[tool_name](tenant_id, args, ctx)
+    impl = _IMPLS.get(tool_name)
+    if impl is None:
+        raise ToolFailed(f"no implementation for {tool_name}")
+    return impl(tenant_id, args)
 
 
 _IMPLS = {

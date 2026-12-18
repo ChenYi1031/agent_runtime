@@ -1,0 +1,35 @@
+{
+  "name": "harness_v1",
+  "version": "1.0.0",
+  "description": "默认 Harness 六层配置（Phase 1a）",
+  "layers": {
+    "context_assembly": {
+      "include_system_prompt": true,
+      "include_step_history": true,
+      "history_window": 5
+    },
+    "tool_exposure": {
+      "filter_by_role": true,
+      "filter_by_tenant_policy": true,
+      "max_tools_in_prompt": 10
+    },
+    "loop_budget": {
+      "max_steps": 20,
+      "max_tokens": 100000,
+      "max_wall_time_s": 1800
+    },
+    "guardrail": {
+      "output_schema_validation": true,
+      "injection_filter": true
+    },
+    "parse_degradation": {
+      "enabled": true,
+      "levels": ["raw_parse", "json_repair", "fallback_human"],
+      "low_confidence_to_human": true
+    },
+    "observability": {
+      "trace_enabled": true,
+      "emit_token_usage": true
+    }
+  }
+}

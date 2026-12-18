@@ -178,6 +178,17 @@ class Report(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class HarnessConfig(Base):
+    """Harness 六层配置版本管理 (FR-09): context/tools/loop/guardrail/parse/observ."""
+    __tablename__ = "harness_config"
+    __table_args__ = (UniqueConstraint("name", "version", name="uk_harness_name_version"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    config: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class AuditLog(Base):
     """Phase 0: 追加式审计（hash chain 在 Phase 3+/Phase 7 接入）。"""
     __tablename__ = "audit_log"

@@ -5,10 +5,16 @@
   "domain": "wealth_management",
   "input_schema": {
     "type": "object",
-    "required": ["customer_id"],
+    "required": [
+      "customer_id"
+    ],
     "properties": {
-      "customer_id": {"type": "string"},
-      "review_date": {"type": "string"}
+      "customer_id": {
+        "type": "string"
+      },
+      "review_date": {
+        "type": "string"
+      }
     }
   },
   "steps": [
@@ -17,7 +23,9 @@
       "name": "获取客户持仓",
       "type": "tool_call",
       "tool": "market-data.get_holdings",
-      "params": {"customer_id": "{{input.customer_id}}"},
+      "params": {
+        "customer_id": "{{input.customer_id}}"
+      },
       "requires_approval": false,
       "side_effect": "read",
       "depends_on": [],
@@ -30,10 +38,14 @@
       "name": "获取客户风险等级",
       "type": "tool_call",
       "tool": "market-data.get_risk_level",
-      "params": {"customer_id": "{{input.customer_id}}"},
+      "params": {
+        "customer_id": "{{input.customer_id}}"
+      },
       "requires_approval": false,
       "side_effect": "read",
-      "depends_on": ["s1"],
+      "depends_on": [
+        "s1"
+      ],
       "max_retries": 2,
       "timeout_s": 30,
       "mandatory": true
@@ -43,10 +55,15 @@
       "name": "研报检索",
       "type": "tool_call",
       "tool": "report-search.search",
-      "params": {"industry": "{{steps.s1.output.top_industry}}", "limit": 3},
+      "params": {
+        "industry": "{{steps.s1.output.top_industry}}",
+        "limit": 3
+      },
       "requires_approval": false,
       "side_effect": "read",
-      "depends_on": ["s1"],
+      "depends_on": [
+        "s1"
+      ],
       "max_retries": 2,
       "timeout_s": 30,
       "mandatory": true
@@ -56,10 +73,14 @@
       "name": "产品对比",
       "type": "tool_call",
       "tool": "market-data.compare_products",
-      "params": {"industry": "{{steps.s1.output.top_industry}}"},
+      "params": {
+        "industry": "{{steps.s1.output.top_industry}}"
+      },
       "requires_approval": false,
       "side_effect": "read",
-      "depends_on": ["s2"],
+      "depends_on": [
+        "s2"
+      ],
       "max_retries": 2,
       "timeout_s": 30,
       "mandatory": true
@@ -77,10 +98,31 @@
       },
       "requires_approval": false,
       "side_effect": "none",
-      "depends_on": ["s3", "s4"],
+      "depends_on": [
+        "s3",
+        "s4"
+      ],
       "max_retries": 1,
       "timeout_s": 60,
-      "mandatory": true
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "report_draft"
+        ],
+        "properties": {
+          "report_draft": {
+            "type": "object"
+          },
+          "report_id": {
+            "type": "integer"
+          },
+          "args_digest": {
+            "type": "string"
+          }
+        }
+      },
+      "mandatory": true,
+      "generator": "report_draft"
     },
     {
       "step_id": "s6a",
@@ -94,10 +136,35 @@
       },
       "requires_approval": false,
       "side_effect": "none",
-      "depends_on": ["s5"],
+      "depends_on": [
+        "s5"
+      ],
       "max_retries": 1,
       "timeout_s": 60,
-      "mandatory": true
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "suggestions",
+          "executed",
+          "draft_digest"
+        ],
+        "properties": {
+          "suggestions": {
+            "type": "array"
+          },
+          "executed": {
+            "type": "boolean"
+          },
+          "draft_ref": {
+            "type": "string"
+          },
+          "draft_digest": {
+            "type": "string"
+          }
+        }
+      },
+      "mandatory": true,
+      "generator": "suggest_draft"
     },
     {
       "step_id": "s6b",
@@ -112,7 +179,9 @@
       "approval_role": "risk_approver",
       "approval_policy": "FAIL_ON_REJECT",
       "side_effect": "none",
-      "depends_on": ["s6a"],
+      "depends_on": [
+        "s6a"
+      ],
       "max_retries": 0,
       "timeout_s": 86400,
       "mandatory": true
@@ -128,7 +197,9 @@
       },
       "requires_approval": false,
       "side_effect": "none",
-      "depends_on": ["s6b"],
+      "depends_on": [
+        "s6b"
+      ],
       "max_retries": 1,
       "timeout_s": 30,
       "mandatory": true
@@ -145,14 +216,30 @@
       },
       "requires_approval": false,
       "side_effect": "system_internal",
-      "depends_on": ["s7"],
+      "depends_on": [
+        "s7"
+      ],
       "max_retries": 1,
       "timeout_s": 30,
       "mandatory": true
     }
   ],
-  "mandatory_steps": ["s1", "s2", "s3", "s4", "s5", "s6a", "s6b", "s7", "s8"],
-  "required_gates": ["s6b:approval", "s7:compliance", "s8:audit"],
+  "mandatory_steps": [
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6a",
+    "s6b",
+    "s7",
+    "s8"
+  ],
+  "required_gates": [
+    "s6b:approval",
+    "s7:compliance",
+    "s8:audit"
+  ],
   "allowed_tools": [
     "market-data.get_holdings",
     "market-data.get_risk_level",

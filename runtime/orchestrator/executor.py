@@ -119,8 +119,22 @@ def _thread_entry(run_id: str) -> None:
         run_task(run_id)
     except WorkerCrashSimulated as exc:
         log.warning("simulated crash: %s", exc)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        tb = traceback.format_exc()
         log.exception("executor crashed for run %s", run_id)
+        # 崩溃入库：任务详情/事件流可见，不再依赖 stderr（静默死亡的教训）
+        try:
+            with SessionLocal() as s2:
+                task = s2.get(Task, run_id)
+                if task is not None:
+                    events_mod.append_event(
+                        s2, task.tenant_id, run_id, "trace",
+                        payload={"executor_crash": tb[-1500:], "crash_at": task.current_step_id},
+                    )
+        except Exception:  # noqa: BLE001
+            pass
     finally:
         with _lock:
             _active_threads.discard(run_id)
@@ -162,6 +176,24 @@ def run_task(run_id: str) -> None:
         if lease is None:
             return  # 另一个存活 Worker 持有租约
         fencing_token = lease["fencing_token"]
+        token_box = {"v": fencing_token}
+        heartbeat_stop = threading.Event()
+
+        def _heartbeat() -> None:
+            """FR-06 心跳续期（PRD 7: 心跳 10s）：LLM 长调用期间保住租约。"""
+            interval = min(10.0, max(1.0, int(config.LEASE_TTL_S) / 3))
+            while not heartbeat_stop.wait(interval):
+                try:
+                    with SessionLocal() as hs:
+                        renewed = acquire_lease(hs, run_id, task.tenant_id, worker_id,
+                                                ttl_s=int(config.LEASE_TTL_S))
+                        if renewed:
+                            token_box["v"] = renewed["fencing_token"]
+                except Exception:  # noqa: BLE001
+                    log.warning("heartbeat failed for %s", run_id, exc_info=True)
+
+        hb_thread = threading.Thread(target=_heartbeat, daemon=True, name=f"hb-{run_id}")
+        hb_thread.start()
 
         for step in steps:
             if step["step_id"] in existing:
@@ -170,12 +202,16 @@ def run_task(run_id: str) -> None:
             task = session.get(Task, run_id)
             if task is None or task.status != "RUNNING":
                 return  # paused / cancelled / waiting approval: stop at boundary
+            fencing_token = token_box["v"]
             if not verify_lease(session, run_id, worker_id, fencing_token):
+                events_mod.append_event(session, task.tenant_id, run_id, "trace",
+                                        payload={"lease_lost": True, "step": step["step_id"]})
                 return  # 租约丢失（LEASE_LOST）：自杀，等新 Worker 接管
 
             # FR-10 loop budget: tokens / wall time hard stop
             budget_error = _check_budget(session, task)
             if budget_error:
+                heartbeat_stop.set()
                 _fail_task(session, run_id, budget_error)
                 return
 
@@ -184,15 +220,18 @@ def run_task(run_id: str) -> None:
                 MOCK_CRASH_AT_STEP = None  # 只触发一次
                 raise WorkerCrashSimulated(run_id, step["step_id"])
 
-            outcome = _execute_step(session, task, step, outputs, fencing_token=fencing_token)
+            outcome = _execute_step(session, task, step, outputs, fencing_token=token_box["v"])
             if outcome["status"] == "WAITING_APPROVAL":
+                heartbeat_stop.set()
                 return  # s6b stopped the run
             if outcome["status"] == "FAILED":
                 if outcome["error_code"] not in DEGRADABLE_ERROR_CODES:
+                    heartbeat_stop.set()
                     _fail_task(session, run_id, outcome["error_code"])
                     return
                 degraded = True
 
+        heartbeat_stop.set()
         session.expire_all()
         task = session.get(Task, run_id)
         if task is not None and task.status == "RUNNING":

@@ -179,3 +179,9 @@
 - **现象**：多次"重启后端"后旧行为仍在——旧 uvicorn（系统 Python 启动的）一直占着 8000，taskkill 传错了 PID。
 - **修复**：用 `Get-CimInstance Win32_Process WHERE CommandLine LIKE '%uvicorn%'` 精确杀；wrapper 父进程+真实子进程都要杀。
 - **教训**：Windows 上端口→PID→进程的映射经 wrapper（venv launcher）后会分裂成两个进程；按命令行匹配比按端口匹配可靠。
+
+### 30. LLM 长调用超过租约 TTL → Worker 静默自裁（Phase 5 夜）
+- **现象**：后台线程模式任务稳定卡在 RUNNING（同步复现又正常），无 crash 日志、无 crash 事件，py-spy 线程消失。
+- **根因**：GLM 调用最长 60s（read timeout）> 租约 TTL 30s；LLM 返回后 `verify_lease` 失败，executor 按"租约丢失"**正常 return**——不是异常，所以没有任何日志。同步复现快、后台复现慢，纯属网络抖动差异。
+- **修复**：补上 PRD FR-06 一直欠着的心跳——`run_task` 期间 10s 间隔 `acquire_lease` 自续期（token 递增，token_box 共享给 checkpoint 写入）；LEASE_LOST 退出时写 trace 事件可观测。
+- **教训**：**任何"静默 return"的守卫分支都要留痕**；租约 TTL 的前提是"操作粒度 < TTL"，长阻塞调用（LLM/外部 IO）必须配心跳，否则 TTL 就成了自杀定时器。这也是"同步测试全过、真实运行卡死"类问题的经典来源：**守卫条件依赖时间，测试里时间不可控**。

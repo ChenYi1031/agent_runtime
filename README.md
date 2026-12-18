@@ -2,7 +2,11 @@
 
 企业级 Agent Runtime 平台（PRD 见 `PRD.md`）。
 
-## 当前进度：Phase 2 已完成
+## 当前进度：Phase 3 已完成
+
+Phase 3：JWT/RBAC（Bearer + dev/test 便捷头）+ 审批单/审批流（approve/reject/resume）
++ 一次性短时令牌（SQL 原子消费，四眼/角色/摘要全在 WHERE）+ 参数冻结
++ 审计 hash chain（按 tenant 分链，FOR UPDATE，篡改可检出）+ 报告 finalize 分支校验。
 
 Phase 2：**Postgres 16（docker compose，端口 15433/16379）** + checkpoint CAS + fencing token
 + 幂等三态（SUCCEEDED 回放 / IN_PROGRESS 占位接管 / FAILED 重试）+ 租约心跳（TTL 30s 可配）
@@ -40,7 +44,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（93 条；真实 LLM 测试需 .env，离线自动跳过）
+# 运行测试（106 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 
 from runtime import config
 from runtime.db import SessionLocal
-from runtime.models import Approval, Report, Task, TaskStep, utcnow
+from runtime.approval.models import Approval
+from runtime.models import Report, Task, TaskStep, utcnow
 from runtime.orchestrator import events as events_mod
 from runtime.orchestrator.reliability_ops import (acquire_lease, new_worker_id,
                                              release_lease, verify_lease, write_checkpoint)
@@ -503,8 +504,27 @@ def _finalize_report(session: Session, task: Task, params: dict, compliance_resu
     content = dict(report.content or {})
     content["compliance"] = {"passed": True}
     content["finalized_at_step"] = "s7"
+    # 有草稿审批的模板：回填 draft 审批引用（PRD 10.3 分支校验）
+    from runtime.approval.models import Approval as ApprovalModel
+
+    draft_approval = (
+        session.query(ApprovalModel)
+        .filter(ApprovalModel.run_id == task.id, ApprovalModel.status == "approved")
+        .order_by(ApprovalModel.created_at.desc())
+        .first()
+    )
+    if draft_approval is not None:
+        report.draft_approval_id = draft_approval.id
+        report.approved_by = draft_approval.approver_id
+        content["draft_approval_id"] = draft_approval.id
     report.content = content
     report.content_hash = args_digest(content)
+    # PRD 10.3 分支校验：executed=true 必须有已消费 execution 审批
+    if report.executed:
+        if not report.execution_approval_id:
+            report.status = "invalid"
+            session.commit()
+            raise ToolError("REPORT_INVALID", "executed=true without consumed execution approval")
     session.commit()
     events_mod.append_event(session, task.tenant_id, task.id, "report_finalized",
                             payload={"report_id": report.id, "status": "final", "executed": False})

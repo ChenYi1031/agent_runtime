@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from runtime.api.deps import get_tenant
+from runtime.api.auth import Identity, get_identity
 from runtime.api.schemas import TaskCreate
 from runtime.db import get_db
 from runtime.models import Task, TaskStep, TraceEvent, User
@@ -30,9 +30,10 @@ def _get_task_or_404(session: Session, tenant_id: str, run_id: str) -> Task:
 
 
 @router.post("", status_code=202)
-def create_task(body: TaskCreate, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
-    user = db.get(User, body.user_id)
-    if user is None or user.tenant_id != tenant_id:
+def create_task(body: TaskCreate, identity: Identity = Depends(get_identity), db: Session = Depends(get_db)):
+    tenant_id = identity.tenant_id
+    # analyst+ 才能创建任务（FR-20 RBAC；intern 只读）
+    if identity.role not in ("admin", "analyst", "evaluator", "system"):
         raise HTTPException(status_code=403, detail="FORBIDDEN_ROLE")
     try:
         scenario = load_and_validate(db, body.scenario_id, body.scenario_version)
@@ -43,7 +44,7 @@ def create_task(body: TaskCreate, tenant_id: str = Depends(get_tenant), db: Sess
 
     run_id = uuid.uuid4().hex[:16]
     task = Task(
-        id=run_id, tenant_id=tenant_id, user_id=body.user_id,
+        id=run_id, tenant_id=identity.tenant_id, user_id=body.user_id or identity.user_id,
         scenario_id=scenario["scenario_id"], scenario_version=scenario["version"],
         status="PENDING", version=0,
         input=body.input, model_version=body.model_version,
@@ -51,8 +52,8 @@ def create_task(body: TaskCreate, tenant_id: str = Depends(get_tenant), db: Sess
     )
     db.add(task)
     db.commit()
-    events_mod.append_event(db, tenant_id, run_id, "task_created",
-                            payload={"scenario_id": task.scenario_id, "user_id": body.user_id})
+    events_mod.append_event(db, identity.tenant_id, run_id, "task_created",
+                            payload={"scenario_id": task.scenario_id, "user_id": body.user_id or identity.user_id})
     executor.spawn(run_id)
     return {
         "run_id": run_id, "status": "PENDING", "scenario_id": task.scenario_id,
@@ -65,10 +66,10 @@ def list_tasks(
     status: str | None = None,
     limit: int = 20,
     offset: int = 0,
-    tenant_id: str = Depends(get_tenant),
+    identity: Identity = Depends(get_identity),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Task).filter(Task.tenant_id == tenant_id)
+    query = db.query(Task).filter(Task.tenant_id == identity.tenant_id)
     if status:
         query = query.filter(Task.status == status)
     total = query.count()
@@ -88,8 +89,8 @@ def list_tasks(
 
 
 @router.get("/{run_id}")
-def get_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
-    task = _get_task_or_404(db, tenant_id, run_id)
+def get_task(run_id: str, identity: Identity = Depends(get_identity), db: Session = Depends(get_db)):
+    task = _get_task_or_404(db, identity.tenant_id, run_id)
     return {
         "run_id": task.id, "tenant_id": task.tenant_id, "user_id": task.user_id,
         "scenario_id": task.scenario_id, "scenario_version": task.scenario_version,
@@ -102,8 +103,8 @@ def get_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = De
 
 
 @router.get("/{run_id}/steps")
-def list_steps(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
-    task = _get_task_or_404(db, tenant_id, run_id)
+def list_steps(run_id: str, identity: Identity = Depends(get_identity), db: Session = Depends(get_db)):
+    task = _get_task_or_404(db, identity.tenant_id, run_id)
     steps = (
         db.query(TaskStep)
         .filter(TaskStep.run_id == run_id)
@@ -129,12 +130,12 @@ def list_events(
     run_id: str,
     after: int = 0,
     limit: int = 500,
-    tenant_id: str = Depends(get_tenant),
+    identity: Identity = Depends(get_identity),
     db: Session = Depends(get_db),
 ):
-    task = _get_task_or_404(db, tenant_id, run_id)
+    task = _get_task_or_404(db, identity.tenant_id, run_id)
     query = db.query(TraceEvent).filter(
-        TraceEvent.tenant_id == tenant_id,
+        TraceEvent.tenant_id == identity.tenant_id,
         TraceEvent.run_id == run_id,
         TraceEvent.seq > after,  # exclusive replay (FR-51)
     )
@@ -167,8 +168,8 @@ def _transition_or_409(session: Session, task: Task, to_status: str) -> None:
 
 
 @router.post("/{run_id}/pause")
-def pause_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
-    task = _get_task_or_404(db, tenant_id, run_id)
+def pause_task(run_id: str, identity: Identity = Depends(get_identity), db: Session = Depends(get_db)):
+    task = _get_task_or_404(db, identity.tenant_id, run_id)
     _transition_or_409(db, task, "PAUSED")
     # Phase 2: pause 释放租约，让 resume 立即能被新 Worker 接管
     from runtime.orchestrator.reliability_ops import release_lease_any
@@ -178,8 +179,8 @@ def pause_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = 
 
 
 @router.post("/{run_id}/resume")
-def resume_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
-    task = _get_task_or_404(db, tenant_id, run_id)
+def resume_task(run_id: str, identity: Identity = Depends(get_identity), db: Session = Depends(get_db)):
+    task = _get_task_or_404(db, identity.tenant_id, run_id)
     if task.status == "WAITING_APPROVAL":
         raise HTTPException(409, "INVALID_STATE_TRANSITION: resume on WAITING_APPROVAL is forbidden")
     _transition_or_409(db, task, "RUNNING")
@@ -188,8 +189,8 @@ def resume_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session =
 
 
 @router.post("/{run_id}/cancel")
-def cancel_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
-    task = _get_task_or_404(db, tenant_id, run_id)
+def cancel_task(run_id: str, identity: Identity = Depends(get_identity), db: Session = Depends(get_db)):
+    task = _get_task_or_404(db, identity.tenant_id, run_id)
     _transition_or_409(db, task, "CANCELLED")
     from runtime.orchestrator.reliability_ops import release_lease_any
 

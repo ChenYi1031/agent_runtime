@@ -2,8 +2,8 @@
 import pytest
 
 
-T1 = {"X-Tenant-Id": "t1"}
-T2 = {"X-Tenant-Id": "t2"}
+T1 = {"X-Tenant-Id": "t1", "X-User-Id": "t1_admin_1"}
+T2 = {"X-Tenant-Id": "t2", "X-User-Id": "t2_analyst_1"}
 
 
 @pytest.fixture()

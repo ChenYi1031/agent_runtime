@@ -2,7 +2,7 @@
 import pytest
 
 
-T1 = {"X-Tenant-Id": "t1"}
+T1 = {"X-Tenant-Id": "t1", "X-User-Id": "t1_analyst_1"}
 
 
 @pytest.fixture()

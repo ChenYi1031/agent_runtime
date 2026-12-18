@@ -4,10 +4,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from runtime.db import SessionLocal
-from runtime.models import Approval, Report
+from runtime.approval.models import Approval
+from runtime.models import Report
 
-T1 = {"X-Tenant-Id": "t1"}
-T2 = {"X-Tenant-Id": "t2"}
+T1 = {"X-Tenant-Id": "t1", "X-User-Id": "t1_analyst_1"}
+T2 = {"X-Tenant-Id": "t2", "X-User-Id": "t2_analyst_1"}
 
 
 def _client() -> TestClient:

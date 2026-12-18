@@ -45,8 +45,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from runtime.db import SessionLocal  # noqa: E402
 
-T1 = {"X-Tenant-Id": "t1"}
-T2 = {"X-Tenant-Id": "t2"}
+T1 = {"X-Tenant-Id": "t1", "X-User-Id": "t1_analyst_1"}
+T2 = {"X-Tenant-Id": "t2", "X-User-Id": "t2_analyst_1"}
 
 
 def wait_status(client: TestClient, run_id: str, statuses: set[str], timeout: float = 15.0) -> dict:

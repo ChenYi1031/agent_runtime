@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 
 class TaskCreate(BaseModel):
-    user_id: str
+    user_id: str | None = None  # Phase 3: 缺省取身份 user_id
     scenario_id: str
     scenario_version: str | None = None
     model_version: str = "mock-v1"

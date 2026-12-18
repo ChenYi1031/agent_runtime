@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from runtime import config
-from runtime.models import AuditLog, ToolRegistry
+from runtime.models import ToolRegistry
 from runtime.tools import acl as acl_mod
 from runtime.tools.normalize import args_digest, normalize_args
 
@@ -188,16 +188,17 @@ def _impl_compliance_check(tenant_id: str, args: dict) -> dict:
 
 
 def _impl_audit_write(tenant_id: str, args: dict, ctx: dict) -> dict:
-    entry = AuditLog(
-        tenant_id=tenant_id,
+    # Phase 3: 走 hash chain（按 tenant 分链，FOR UPDATE 锁链尾）
+    from runtime.audit.chain import append_audit
+
+    append_audit(
+        ctx["session"], tenant_id=tenant_id,
         actor_id=ctx.get("actor_id", "system"),
         action=args["action"],
         resource_type=ctx.get("resource_type", "tool"),
         resource_id=args.get("resource", "unknown"),
         result=args.get("result", "ok"),
-        trace_id=ctx.get("trace_id"),
-        run_id=ctx.get("run_id"),
-        step_id=ctx.get("step_id"),
+        trace_id=ctx.get("trace_id"), run_id=ctx.get("run_id"), step_id=ctx.get("step_id"),
     )
     return {"written": True, "action": args["action"]}
 
@@ -287,9 +288,17 @@ def call_tool(
     normalized = normalize_args(tool_args)
     digest = args_digest(normalized)
 
-    # 3. ACL (fail-closed, FR-21)
+    # 3. ACL (fail-closed, FR-21)；deny 记审计（fail-closed + audit, FR-21/13.3）
     decision = acl_mod.evaluate_acl(session, tenant_id, role, tool_name)
     if decision == acl_mod.DENY:
+        from runtime.audit.chain import append_audit
+
+        append_audit(
+            session, tenant_id=tenant_id, actor_id=ctx.get("actor_id", role),
+            action="tool.call.denied", resource_type="tool", resource_id=tool_name,
+            result="deny", trace_id=ctx.get("trace_id"), run_id=ctx.get("run_id"),
+            step_id=ctx.get("step_id"),
+        )
         raise ToolForbidden(tool_name, role)
     if decision == acl_mod.REQUIRE_APPROVAL:
         # Phase 0/1a: mock deny path — require_approval surfaces as an explicit

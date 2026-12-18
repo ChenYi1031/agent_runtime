@@ -6,7 +6,7 @@ from runtime import config
 pytestmark = pytest.mark.skipif(not config.LLM_API_KEY,
                                 reason="no LLM_API_KEY in .env; offline runs skip real-LLM tests")
 
-T1 = {"X-Tenant-Id": "t1"}
+T1 = {"X-Tenant-Id": "t1", "X-User-Id": "t1_analyst_1"}
 
 
 @pytest.fixture(autouse=True)

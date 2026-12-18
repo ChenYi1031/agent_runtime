@@ -13,7 +13,7 @@ from runtime.orchestrator.reliability_ops import (
 )
 from runtime.tools.normalize import idempotency_key
 
-T1 = {"X-Tenant-Id": "t1"}
+T1 = {"X-Tenant-Id": "t1", "X-User-Id": "t1_analyst_1"}
 
 
 @pytest.fixture()

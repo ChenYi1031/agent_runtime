@@ -138,30 +138,6 @@ class TraceEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class Approval(Base):
-    """Phase 0: 审批单在 s6b gate 创建（pending）；审批流转在 Phase 3。"""
-    __tablename__ = "approval"
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    run_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    step_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    approval_type: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
-    tool_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    frozen_args: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    args_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    draft_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    draft_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
-    requester_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    approver_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    required_approver_role: Mapped[str] = mapped_column(String(32), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")  # pending/approved/rejected/expired/invalid
-    approval_policy: Mapped[str] = mapped_column(String(32), nullable=False, default="FAIL_ON_REJECT")
-    replan_count: Mapped[int] = mapped_column(Integer, default=0)
-    max_replan: Mapped[int] = mapped_column(Integer, default=0)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
 class Report(Base):
     __tablename__ = "report"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

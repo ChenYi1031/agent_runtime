@@ -123,3 +123,26 @@
 - **现象**：`docker compose up` 拉 redis:7-alpine 超时。
 - **修复**：compose 直接用 DaoCloud 镜像源（`docker.m.daocloud.io/library/redis:7-alpine`）；本机已有 postgres:16-alpine 无需重拉。
 - **教训**：compose 文件里写死可用镜像源比每次手动 pull 稳定；端口规划避开本机已有服务（本项目 15433/16379）。
+
+## Phase 3（2026-12-18）
+
+### 21. helper 函数误改引用端点依赖
+- **现象**：批量替换 `tenant_id -> identity.tenant_id` 后，`_get_task_or_404`（普通 helper）里引用了不存在的 `identity`，NameError。
+- **根因**：脚本化文本替换不区分 FastAPI 端点（有 Depends 注入）与普通函数（只有参数）。
+- **教训**：**跨函数批量重命名必须区分调用上下文**；helper 保持纯参数签名，端点层负责传 `identity.tenant_id`。
+
+### 22. hash entry 的时间戳必须用落库值
+- **现象**：审计链 verify 全部断链。
+- **根因**：append 时用 `utcnow()` 计算哈希，但落库的 `created_at` 由服务器默认值生成（server default / ORM default 二次取时），两者相差微秒，verify 复算永远不等。
+- **修复**：先 flush 拿到 row 的最终 `created_at`，用它计算 hash 再写回。
+- **教训**：**哈希链的内容必须来自"最终存储状态"而非"构造时的临时值"**；任何签名字段都要在持久化后复算验证。
+
+### 23. WAITING_APPROVAL 的 resume 也要释放租约
+- **现象**：审批通过 resume 后任务卡 RUNNING：新 Worker spawn 拿不到租约（旧 Worker 进 WAITING_APPROVAL 时租约还挂着）。
+- **修复**：审批 resume 端点消费令牌后 `release_lease_any`（同 pause/cancel）。
+- **教训**：**"Worker 停止推进"的每一条出口（pause/cancel/WAITING_APPROVAL/crash）都必须处理租约**；列出状态机的全部暂停点并逐点检查资源清理，不要只记最明显的两条。
+
+### 24. NotNullViolation：单元测试造数据不能绕过模型不变量
+- **现象**：`consume_token_atomic` 单测里 approval 没填 approver_id，create_token 插 approval_token 违反 NOT NULL。
+- **根因**：PRD 要求 approval_token 除 consumed_at 外 NOT NULL；测试 fixture 忘了 approval 已"批准"（有 approver）这个前提。
+- **教训**：单测造数据也要满足表级约束的真实前提；fixture 就是合约的一部分。

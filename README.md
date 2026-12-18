@@ -2,7 +2,23 @@
 
 企业级 Agent Runtime 平台（PRD 见 `PRD.md`）。
 
-## 当前进度：Phase 3 已完成
+## 当前进度：Phase 4 + 5 已完成（含前端）
+
+Phase 4：分层记忆（entity+attribute 主键 / superseded_by 版本链 / 冲突标记人工队列）
++ tenant 强制过滤 + 记忆管理 API（列表/新增/编辑/失效/历史）+ 任务间记忆复用。
+
+Phase 5：SSE 实时流（Last-Event-ID exclusive 补发，run+tenant 不串）
++ **React 前端**（`frontend/`，Vite + AntD + React Flow + Zustand）：
+任务列表、任务详情三视图（React Flow 步骤图 / 链路视图 / SSE Trace 时间线）、
+创建任务、审批交互（批准并恢复/拒绝）、身份切换（demo 便捷头）。
+
+### 一键启动
+
+```bash
+docker compose up -d                                        # Postgres 15433 + Redis 16379
+.venv\Scripts\python -m uvicorn runtime.api.app:app --port 8000   # 后端
+cd frontend && npm run dev                                  # 前端 http://localhost:5173
+```
 
 Phase 3：JWT/RBAC（Bearer + dev/test 便捷头）+ 审批单/审批流（approve/reject/resume）
 + 一次性短时令牌（SQL 原子消费，四眼/角色/摘要全在 WHERE）+ 参数冻结
@@ -44,7 +60,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（106 条；真实 LLM 测试需 .env，离线自动跳过）
+# 运行测试（115 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

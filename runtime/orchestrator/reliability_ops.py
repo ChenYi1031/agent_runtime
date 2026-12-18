@@ -13,6 +13,7 @@ from datetime import timedelta
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from runtime.chrono import as_utc as _as_utc
 from runtime.models import utcnow
 from runtime.orchestrator.reliability import Checkpoint, IdempotencyRecord, Lease
 
@@ -35,7 +36,7 @@ def acquire_lease(session: Session, run_id: str, tenant_id: str, worker_id: str,
                       fencing_token=0, expires_at=now)
         session.add(lease)
     held = lease.owner_id not in (None, "", "released")
-    if held and lease.expires_at > now:
+    if held and _as_utc(lease.expires_at) > now:
         if lease.owner_id == worker_id:
             lease.fencing_token += 1  # 自己重入：代次递增
             lease.expires_at = now + timedelta(seconds=ttl_s)
@@ -76,7 +77,7 @@ def verify_lease(session: Session, run_id: str, worker_id: str, fencing_token: i
         lease is not None
         and lease.owner_id == worker_id
         and lease.fencing_token == fencing_token
-        and lease.expires_at > utcnow()
+        and _as_utc(lease.expires_at) > utcnow()
     )
 
 

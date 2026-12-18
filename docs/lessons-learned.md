@@ -160,3 +160,22 @@
 - **根因**：把"supersede"和"conflict"两个概念绑在了一起——只有冲突才 supersede。
 - **修复**：同 entity+attribute 写入一律 supersede 旧版（版本链是主键语义）；相似度只决定是否额外标记 conflict（人工确认队列）。
 - **教训**：**版本链（key 语义）与冲突检测（内容语义）是正交的两件事**；PRD FR-28"实体+属性主键 + superseded_by"说的就是前者。
+
+## Phase 5 前端联调夜（2026-12-18）
+
+### 27. LLM 会编造 digest 字段导致数据库截断
+- **现象**：真实 LLM 模式任务静默卡死，trace 停在 step_completed；日志尾部才见 `StringDataRightTruncation: varchar(64)`。
+- **根因**：LLM 与 mock 输出 merge 时，模型把 `args_digest` 字段填成了自己的文本（"customer_id=...;risk_level=..."，>64 字符），覆盖了合法 sha256 摘要，Postgres 严格长度校验拒绝 UPDATE，executor 线程死亡且任务卡 RUNNING。
+- **修复**：merge 后校验 digest 字段——非 64 位十六进制的一律回退 mock_base 值；同时 digest 列宽放到 128（防御）。
+- **教训**：**LLM 输出的"系统字段"（digest/版本/布尔标志）永远不可信，merge 白名单化**：结构内容可覆盖，契约字段必须程序侧生成。另外静默线程死亡要靠"事件停滞检测"兜底（已在 SSE stream_end 里部分实现）。
+
+### 28. .env 只在 pytest 加载，uvicorn 进程拿不到
+- **现象**：dev 启动后 executor 用 SQLite（`no such column`），配置解析测试又显示 Postgres 正确。
+- **根因**：`.env` 加载写在 conftest（测试路径）；uvicorn 启动路径没有任何 .env 加载逻辑。
+- **修复**：config.py import 时统一加载 .env（setdefault 语义，真实环境变量优先）。
+- **教训**：**配置加载必须放在唯一的入口（config 模块），而不是各消费方各自实现**；"测试能跑"≠"进程能跑"。
+
+### 29. Windows 下 netstat/awk 杀进程不可靠
+- **现象**：多次"重启后端"后旧行为仍在——旧 uvicorn（系统 Python 启动的）一直占着 8000，taskkill 传错了 PID。
+- **修复**：用 `Get-CimInstance Win32_Process WHERE CommandLine LIKE '%uvicorn%'` 精确杀；wrapper 父进程+真实子进程都要杀。
+- **教训**：Windows 上端口→PID→进程的映射经 wrapper（venv launcher）后会分裂成两个进程；按命令行匹配比按端口匹配可靠。

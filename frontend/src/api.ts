@@ -1,0 +1,89 @@
+export interface TaskBrief {
+  run_id: string; status: string; scenario_id: string; scenario_version: string;
+  user_id: string; model_version: string; harness_version: string;
+  current_step_id: string | null; created_at: string;
+}
+export interface TaskDetail extends TaskBrief {
+  tenant_id: string; version: number; input: Record<string, unknown>; error_code: string | null;
+  updated_at: string; tokens_in?: number; tokens_out?: number;
+}
+export interface StepRow {
+  step_id: string; name: string; type: string; tool: string | null; status: string;
+  args_digest: string | null; draft_digest: string | null;
+  output: Record<string, unknown> | null; error_code: string | null; retry_count: number;
+}
+export interface TraceEventRow {
+  seq: number; event_id: string; type: string; step_id: string | null;
+  payload: Record<string, unknown>; created_at: string;
+}
+export interface ApprovalRow {
+  approval_id: string; run_id: string; step_id: string; approval_type: string;
+  tool_name: string | null; status: string; requester_id: string; approver_id: string | null;
+  required_approver_role: string; approval_policy: string;
+  args_digest: string | null; draft_digest: string | null; created_at: string;
+}
+
+const HEADERS = (): HeadersInit => ({
+  "X-Tenant-Id": localStorage.getItem("tenant_id") || "t1",
+  "X-User-Id": localStorage.getItem("user_id") || "t1_analyst_1",
+  "Content-Type": "application/json",
+});
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(path, { ...init, headers: HEADERS() });
+  if (!resp.ok) {
+    let detail = `${resp.status}`;
+    try { detail = (await resp.json()).detail ?? detail; } catch { /* noop */ }
+    throw new Error(detail);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  listTasks: (status?: string) =>
+    req<{ total: number; tasks: TaskBrief[] }>(`/api/v1/tasks${status ? `?status=${status}` : ""}`),
+  getTask: (id: string) => req<TaskDetail>(`/api/v1/tasks/${id}`),
+  getSteps: (id: string) => req<{ run_id: string; steps: StepRow[] }>(`/api/v1/tasks/${id}/steps`),
+  getEvents: (id: string, after = 0) =>
+    req<{ run_id: string; last_seq: number; events: TraceEventRow[] }>(`/api/v1/tasks/${id}/events?after=${after}`),
+  pause: (id: string) => req<{ run_id: string; status: string }>(`/api/v1/tasks/${id}/pause`, { method: "POST" }),
+  resume: (id: string) => req<{ run_id: string; status: string }>(`/api/v1/tasks/${id}/resume`, { method: "POST" }),
+  cancel: (id: string) => req<{ run_id: string; status: string }>(`/api/v1/tasks/${id}/cancel`, { method: "POST" }),
+  createTask: (scenario_id: string, customer_id: string) =>
+    req<{ run_id: string }>("/api/v1/tasks", {
+      method: "POST",
+      body: JSON.stringify({ scenario_id, input: { customer_id } }),
+    }),
+  listApprovals: (status?: string) =>
+    req<{ approvals: ApprovalRow[] }>(`/api/v1/approvals${status ? `?status=${status}` : ""}`),
+  approve: (id: string) => req<{ ok: boolean; token_id: string }>(`/api/v1/approvals/${id}/approve`, { method: "POST", body: "{}" }),
+  reject: (id: string) => req<{ ok: boolean }>(`/api/v1/approvals/${id}/reject`, { method: "POST", body: "{}" }),
+  resumeWithToken: (id: string, tokenId: string) =>
+    req<{ run_id: string }>(`/api/v1/approvals/${id}/resume`, { method: "POST", body: JSON.stringify({ token_id: tokenId }) }),
+};
+
+export function openStream(runId: string, onEvent: (e: TraceEventRow) => void, onEnd?: () => void): () => void {
+  const es = new EventSource(`/api/v1/tasks/${runId}/stream`);
+  let lastId = 0;
+  es.onmessage = (ev) => {
+    lastId = Number(ev.lastEventId) || lastId;
+    try { onEvent(JSON.parse(ev.data) as TraceEventRow); } catch { /* noop */ }
+  };
+  // named events carry the same payload; EventSource dispatches per event type
+  const handler = (ev: MessageEvent) => {
+    lastId = Number(ev.lastEventId) || lastId;
+    try { onEvent(JSON.parse(ev.data) as TraceEventRow); } catch { /* noop */ }
+  };
+  for (const t of ["task_created","task_status_changed","plan_generated","plan_rejected","step_started",
+    "step_completed","step_failed","tool_call","tool_result","approval_required","approval_decided",
+    "checkpoint_saved","report_finalized","model_fallback","trace","stream_end"]) {
+    es.addEventListener(t, handler as EventListener);
+  }
+  es.onerror = () => {
+    es.close();
+    if (onEnd) { onEnd(); return; }
+    // 断线重连：Last-Event-ID 补发
+    setTimeout(() => openStream(runId, onEvent), 1200);
+  };
+  return () => es.close();
+}

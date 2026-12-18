@@ -334,8 +334,13 @@ def _dispatch_step(session: Session, task: Task, step: dict, params: dict, conte
         # 结构化输出契约 + 三级解析降级 (FR-12)：raw_parse -> json_repair -> fallback
         result = _parse_structured_or_fail(step, raw)
         if llm_meta.get("provider") == "real" and isinstance(result, dict):
-            # mock 副作用保底（如 report 落库），LLM 内容覆盖同名字段
+            # mock 副作用保底（如 report 落库），LLM 内容覆盖同名字段；
+            # 但摘要字段不可信（LLM 会编造非 sha256 的值），一律以 mock_base 为准
             result = {**mock_base, **result, "parse_level": result.get("parse_level", "raw_parse")}
+            for _digest_key in ("args_digest", "draft_digest"):
+                if _digest_key in mock_base and isinstance(result.get(_digest_key), str) \
+                        and len(result[_digest_key]) != 64:
+                    result[_digest_key] = mock_base[_digest_key]
             # PRD 8.3-10: executed 只表示 external_write 是否执行，LLM 生成草稿不得置 true
             if "executed" in result:
                 result["executed"] = False

@@ -12,3 +12,6 @@ build/
 *.egg-info/
 .env
 .pytest_tmp/
+agent_runtime.db-shm
+agent_runtime.db-wal
+uvicorn.log

@@ -11,11 +11,13 @@ Responsibilities (PRD Phase 0 DoD):
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 import time
 import uuid
+from datetime import timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -29,6 +31,7 @@ from runtime.scenarios.loader import load_template, topological_order
 from runtime.tools import gateway
 from runtime.tools.gateway import ToolError
 from runtime.tools.normalize import args_digest
+from runtime.llm.client import LLMError, call_llm
 from runtime.tools.structured import LowConfidenceParse, parse_structured
 
 log = logging.getLogger("executor")
@@ -115,6 +118,8 @@ def run_task(run_id: str) -> None:
                 return  # lost the race
             events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
                                     payload={"from": "PENDING", "to": "RUNNING"})
+            task.started_at = utcnow()
+            session.commit()
 
         scenario = load_template(session, task.scenario_id, task.scenario_version)
         events_mod.append_event(session, task.tenant_id, run_id, "plan_generated",
@@ -138,6 +143,12 @@ def run_task(run_id: str) -> None:
             if task is None or task.status != "RUNNING":
                 return  # paused / cancelled / waiting approval: stop at boundary
 
+            # FR-10 loop budget: tokens / wall time hard stop
+            budget_error = _check_budget(session, task)
+            if budget_error:
+                _fail_task(session, run_id, budget_error)
+                return
+
             outcome = _execute_step(session, task, step, outputs)
             if outcome["status"] == "WAITING_APPROVAL":
                 return  # s6b stopped the run
@@ -152,6 +163,8 @@ def run_task(run_id: str) -> None:
         if task is not None and task.status == "RUNNING":
             final_status = "PARTIAL_SUCCEEDED" if degraded else "SUCCEEDED"
             if cas_transition(session, task, final_status):
+                task.finished_at = utcnow()
+                session.commit()
                 events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
                                         payload={"from": "RUNNING", "to": final_status})
     finally:
@@ -267,9 +280,19 @@ def _dispatch_step(session: Session, task: Task, step: dict, params: dict, conte
         return {"args_digest": call["args_digest"], **result}
 
     if stype == "llm_generate":
-        raw = _mock_llm_generate(session, task, step, params)
+        raw, llm_meta, mock_base = _generate_llm_output(session, task, step, params)
+        usage = llm_meta.get("usage")
+        if usage:
+            _accumulate_tokens(session, task, usage)
         # 结构化输出契约 + 三级解析降级 (FR-12)：raw_parse -> json_repair -> fallback
-        return _parse_structured_or_fail(step, raw)
+        result = _parse_structured_or_fail(step, raw)
+        if llm_meta.get("provider") == "real" and isinstance(result, dict):
+            # mock 副作用保底（如 report 落库），LLM 内容覆盖同名字段
+            result = {**mock_base, **result, "parse_level": result.get("parse_level", "raw_parse")}
+            # PRD 8.3-10: executed 只表示 external_write 是否执行，LLM 生成草稿不得置 true
+            if "executed" in result:
+                result["executed"] = False
+        return result
 
     if stype == "memory_read":
         return _memory_read(session, task, step, params)
@@ -525,3 +548,88 @@ def _system_write(session: Session, task: Task, step: dict, params: dict, ctx: d
         "audit": audit_call["result"],
         "memory": memory_call["result"],
     }
+
+
+# ---- FR-10 loop budget -----------------------------------------------------
+
+def _load_harness(session: Session, harness_version: str) -> dict | None:
+    from runtime.models import HarnessConfig
+
+    row = (
+        session.query(HarnessConfig)
+        .filter(HarnessConfig.name == harness_version)
+        .order_by(HarnessConfig.version.desc())
+        .first()
+    )
+    return row.config if row else None
+
+
+def _check_budget(session: Session, task: Task) -> str | None:
+    """FR-10: max_tokens / max_wall_time 硬预算。超限返回 BUDGET_EXCEEDED。"""
+    harness = _load_harness(session, task.harness_version)
+    if not harness:
+        return None
+    loop = (harness.get("layers") or {}).get("loop_budget") or {}
+    used = (task.tokens_in or 0) + (task.tokens_out or 0)
+    max_tokens = loop.get("max_tokens")
+    if max_tokens and used > int(max_tokens):
+        return "BUDGET_EXCEEDED"
+    max_wall = loop.get("max_wall_time_s")
+    if max_wall and task.started_at is not None:
+        started = task.started_at
+        if started.tzinfo is None:
+            # SQLite 不保留 tz 信息，读回 naive datetime；按 UTC 归一化
+            started = started.replace(tzinfo=timezone.utc)
+        elapsed = (utcnow() - started).total_seconds()
+        if elapsed > float(max_wall):
+            return "BUDGET_EXCEEDED"
+    return None
+
+
+def _accumulate_tokens(session: Session, task: Task, usage: dict) -> None:
+    session.expire_all()
+    fresh = session.get(Task, task.id)
+    fresh.tokens_in = (fresh.tokens_in or 0) + int(usage.get("input_tokens", 0))
+    fresh.tokens_out = (fresh.tokens_out or 0) + int(usage.get("output_tokens", 0))
+    session.commit()
+
+
+# ---- Phase 1b: real LLM generation with mock fallback (FR-13) --------------
+
+_LLM_SYSTEM_PROMPT = (
+    "你是企业 Agent 运行时中的步骤生成器。根据给定参数生成业务输出。"
+    "严格只输出一个符合给定 JSON Schema 的 JSON 对象：不要解释、不要 markdown 代码栅栏、不要多余文本。"
+)
+
+
+def _generate_llm_output(session: Session, task: Task, step: dict, params: dict) -> tuple[Any, dict, dict]:
+    """provider=real 调 LLM；失败降级 mock 生成器并写 model_fallback 事件（FR-13）。
+
+    mock 生成器总是先执行（保留 report 落库等副作用），返回 (raw, meta, mock_base)。
+    """
+    mock_base = _mock_llm_generate(session, task, step, params)
+    if config.LLM_PROVIDER != "real":
+        return mock_base, {"provider": "mock"}, mock_base
+
+    user_prompt = json.dumps({
+        "step_name": step.get("name"),
+        "generator": step.get("generator"),
+        "params": params,
+        "output_schema": step.get("output_schema") or {},
+        "instruction": "根据 params 生成合理的业务输出，字段必须满足 output_schema。",
+    }, ensure_ascii=False)
+    try:
+        resp = call_llm(_LLM_SYSTEM_PROMPT, user_prompt)
+    except LLMError as exc:
+        events_mod.append_event(session, task.tenant_id, task.id, "model_fallback",
+                                step_id=step["step_id"],
+                                payload={"reason": str(exc)[:300], "fallback": "mock_generator"})
+        mock_base["model_fallback"] = True
+        return mock_base, {"provider": "mock"}, mock_base
+
+    usage = resp.get("usage", {})
+    events_mod.append_event(session, task.tenant_id, task.id, "trace",
+                            step_id=step["step_id"],
+                            payload={"llm_model": resp.get("model"), "usage": usage,
+                                     "prompt_chars": len(user_prompt)})
+    return resp["text"], {"provider": "real", "model": resp.get("model"), "usage": usage}, mock_base

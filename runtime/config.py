@@ -16,3 +16,14 @@ DEFAULT_TENANT_ID = "t1"
 EXECUTOR_POLL_INTERVAL_S = float(os.environ.get("EXECUTOR_POLL_INTERVAL_S", "0.05"))
 # Optional artificial per-step delay (demo of long tasks / pause-resume tests)
 STEP_DELAY_S = float(os.environ.get("STEP_DELAY_S", "0"))
+
+# ---- LLM (Phase 1b, FR-09/FR-13) ----------------------------------------
+# provider: "mock" (deterministic, no network) | "real" (Anthropic-compatible)
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "mock")
+LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "")
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
+LLM_MODEL = os.environ.get("LLM_MODEL", "")
+LLM_TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", "60"))
+LLM_MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "8192"))
+# "disabled" | "enabled" — thinking 模型的思考预算开关（网关需支持）
+LLM_THINKING = os.environ.get("LLM_THINKING", "disabled")

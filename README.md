@@ -2,11 +2,17 @@
 
 企业级 Agent Runtime 平台（PRD 见 `PRD.md`）。
 
-## 当前进度：Phase 1a 已完成
+## 当前进度：Phase 1b 已完成
 
-通用场景模板加载 + 状态机 + 事件流 + mock deny + pause/resume/cancel
+Phase 0/1a：通用场景模板加载 + 状态机 + 事件流 + mock deny + pause/resume/cancel
 + 变量插值（fail-closed/数组下标）+ 工具网关（重试/输出限制）+ 结构化输出三级降级
 + 角色裁剪工具列表/工具注册/场景/Harness 配置 API + 5 个内置模板。
+
+Phase 1b：真实 LLM 接入（Anthropic 兼容网关 + GLM-5.3-Flash，mock 可降级）
++ Plan Validator 10 项校验（gate 不可删）+ token/耗时硬预算（FR-10）+ model_fallback 事件。
+
+配置：复制 `.env.example` 为 `.env` 填入网关地址/密钥/模型名（不进仓库）。
+`LLM_PROVIDER=mock` 时 llm_generate 走确定性 mock 生成器（离线测试默认）。
 详细开发基线见 `PRD.md`，踩坑归档见 `docs/lessons-learned.md`。
 
 ## 快速开始
@@ -22,7 +28,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（67 条）
+# 运行测试（89 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

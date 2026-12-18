@@ -11,7 +11,7 @@ class TaskCreate(BaseModel):
     scenario_id: str
     scenario_version: str | None = None
     model_version: str = "mock-v1"
-    harness_version: str = "harness-v1"
+    harness_version: str = "harness_v1"
     input: dict = Field(default_factory=dict)
 
 

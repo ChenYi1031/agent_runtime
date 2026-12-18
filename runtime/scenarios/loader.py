@@ -6,6 +6,7 @@ FR-48 Plan Validator; the full 10-check validator lands in Phase 1b).
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -16,6 +17,22 @@ ALLOWED_STEP_TYPES = {
     "tool_call", "llm_generate", "approval_gate", "validate", "memory_read", "memory_write",
 }
 ALLOWED_WRITE_POLICY_KEYS = {"system_internal", "business_internal", "external_write"}
+
+# 提取 params 中的 {{path}} 引用（静态校验用）
+_VAR_PATH_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.\[\]]+)\s*\}\}")
+
+
+def _collect_var_paths(value) -> list[str]:
+    found: list[str] = []
+    if isinstance(value, str):
+        found.extend(m.group(1) for m in _VAR_PATH_RE.finditer(value))
+    elif isinstance(value, dict):
+        for v in value.values():
+            found.extend(_collect_var_paths(v))
+    elif isinstance(value, list):
+        for v in value:
+            found.extend(_collect_var_paths(v))
+    return found
 
 
 class ScenarioNotFoundError(KeyError):
@@ -99,6 +116,30 @@ def validate_plan(scenario: dict[str, Any]) -> list[str]:
     for step in steps:
         if step.get("type") == "approval_gate" and step["step_id"] not in gate_step_ids:
             problems.append(f"approval gate {step['step_id']} missing from required_gates")
+        if step.get("type") == "approval_gate" and not step.get("approval_role"):
+            problems.append(f"approval gate {step['step_id']} missing approval_role")
+
+    # 审批 gate 不可删（FR-48）：模板声明了草稿审批，就必须存在 approval_gate 步骤
+    if scenario.get("has_draft_approval") and not any(
+        s.get("type") == "approval_gate" for s in steps
+    ):
+        problems.append("has_draft_approval=true but no approval_gate step (gate must not be deleted)")
+
+    # 变量引用静态校验（FR-48 第 10 项）
+    declared_steps = set(step_ids)
+    input_props = ((scenario.get("input_schema") or {}).get("properties")) or {}
+    for step in steps:
+        for raw_path in _collect_var_paths(step.get("params")):
+            if raw_path.startswith("steps."):
+                target = raw_path.split(".")[1]
+                if target not in declared_steps:
+                    problems.append(f"{step.get('step_id')}: variable references unknown step '{target}'")
+            elif raw_path.startswith("input."):
+                key = raw_path.split(".")[1]
+                if input_props and key not in input_props:
+                    problems.append(f"{step.get('step_id')}: variable references unknown input key '{key}'")
+            elif raw_path.startswith("memory."):
+                pass  # Phase 4 生效，加载期放行
 
     allowed_tools = set(scenario.get("allowed_tools") or [])
     for step in steps:

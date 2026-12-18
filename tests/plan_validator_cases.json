@@ -1,0 +1,33 @@
+{
+  "base_plan": {
+    "steps": [
+      {"step_id": "s1", "type": "tool_call", "tool": "market-data.get_holdings",
+       "params": {"customer_id": "{{input.customer_id}}"}},
+      {"step_id": "s2", "type": "llm_generate", "generator": "report_draft",
+       "params": {"customer_id": "{{input.customer_id}}"}}
+    ],
+    "mandatory_steps": ["s1", "s2"],
+    "required_gates": [],
+    "allowed_tools": ["market-data.get_holdings"],
+    "write_policy": {"system_internal": "allow", "business_internal": "require_approval",
+                     "external_write": "deny"},
+    "guards": {"max_steps": 20},
+    "input_schema": {"type": "object", "properties": {"customer_id": {"type": "string"}}}
+  },
+  "cases": [
+    {"id": "01-step-id-empty", "mut": {"steps[0].step_id": ""}, "expect": "step_id"},
+    {"id": "01b-step-id-duplicate", "mut": {"steps[1].step_id": "s1"}, "expect": "duplicate"},
+    {"id": "02-step-type-invalid", "mut": {"steps[0].type": "magic_step"}, "expect": "unknown step type"},
+    {"id": "03-unknown-dependency", "mut": {"steps[1].depends_on": ["ghost"]}, "expect": "depends_on unknown"},
+    {"id": "04-cycle", "mut": {"steps[0].depends_on": ["s2"], "steps[1].depends_on": ["s1"]}, "expect": "cycle"},
+    {"id": "05-mandatory-unknown", "mut": {"mandatory_steps": ["s1", "ghost"]}, "expect": "mandatory_steps"},
+    {"id": "06-gate-not-in-required-gates", "op": "append_gate_ok", "expect": "missing from required_gates"},
+    {"id": "06b-draft-approval-no-gate", "mut": {"has_draft_approval": true}, "expect": "gate must not be deleted"},
+    {"id": "06c-gate-no-role", "op": "append_gate_no_role", "expect": "missing approval_role"},
+    {"id": "07-tool-not-allowed", "mut": {"steps[0].tool": "trade-executor.execute"}, "expect": "not in allowed_tools"},
+    {"id": "08-write-policy-key", "mut": {"write_policy": {"magic_key": "allow"}}, "expect": "write_policy unknown key"},
+    {"id": "09-max-steps", "mut": {"guards": {"max_steps": 1}}, "expect": "max_steps"},
+    {"id": "10-var-ref-unknown-step", "mut": {"steps[1].params": {"x": "{{steps.ghost.output.y}}"}}, "expect": "unknown step"},
+    {"id": "10b-var-ref-unknown-input-key", "mut": {"steps[1].params": {"x": "{{input.unknown_key}}"}}, "expect": "unknown input key"}
+  ]
+}

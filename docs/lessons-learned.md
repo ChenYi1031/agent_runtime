@@ -64,3 +64,34 @@
 - **根因**：`_mock_llm_generate` 用 `step_id == "s6a"` 判断走哪个 mock 生成器——step_id 是模板作者的自由，不是框架契约。
 - **修复**：模板 llm_generate 步骤显式声明 `generator` 字段，框架按注册名分发；框架不认业务语义。
 - **教训**：**框架只能依赖模板里显式声明的契约字段，永远不要依赖模板作者对 step_id 的命名习惯**（PRD 5.1"框架不认业务"的延伸）。
+
+## Phase 1b（2026-12-18）
+
+### 11. 模型别名 ≠ API 模型名
+- **现象**：`GLM-5.3-Flash[1M]` 请求网关报"不在支持列表中"。
+- **根因**：`[1M]` 是 Claude Code 客户端配置里的显示别名，不是 API 模型名。
+- **修复**：GET `/v1/models` 列出网关实际支持的名字，用 `GLM-5.3-Flash`。
+- **教训**：**接入任何网关先查 `/v1/models` 拿权威列表**，不要照抄客户端配置里的别名。
+
+### 12. thinking 模型会吃光 max_tokens，text 为空
+- **现象**：s6a 长参数 prompt 下 LLM 返回空文本，解析降级 L3 失败。
+- **根因**：GLM-5.3-Flash 默认开启 thinking，且 thinking tokens 计入 `max_tokens`；长 prompt（20 条持仓）思考耗尽 2048 token，`stop_reason=max_tokens`、text 为空。
+- **修复**：三管齐下——`LLM_MAX_TOKENS` 提到 8192；请求带 `thinking: {"type": "disabled"}`（步骤生成是确定性 JSON 任务，不需要深度思考）；client 对空 text 抛 `LLMError` 走 mock 降级（FR-13）。
+- **教训**：**接入 thinking 模型必须处理"思考吃预算"**：检查 `stop_reason` 与 text 是否为空；确定性结构化输出默认关 thinking。
+
+### 13. SQLite 的 DateTime(timezone=True) 不保留时区
+- **现象**：`_check_budget` 计算 wall time 报 `can't subtract offset-naive and offset-aware datetimes`。
+- **根因**：SQLite 把 timestamp 存为字符串，读回是 naive datetime；与 aware 的 `utcnow()` 相减即炸（Postgres timestamptz 无此问题）。
+- **修复**：比较前 `if started.tzinfo is None: started = started.replace(tzinfo=timezone.utc)`。
+- **教训**：**SQLite 上所有 datetime 比较前必须做 aware/naive 归一化**；封装一个工具函数比散落 replace 更稳（后续统一）。
+
+### 14. 测试必须与真实 LLM 隔离
+- **现象**：.env 加载后 89 条测试全部走真实 LLM，套件从 6s 涨到 2.5 分钟且依赖网络。
+- **修复**：conftest 强制 `LLM_PROVIDER=mock`（import runtime 前）；真实 LLM 测试独立成 `test_llm_real.py`，内部 fixture 显式切 real + 240s 超时（网络波动容忍）。
+- **教训**：**网络依赖测试必须显式 opt-in**，默认套件离线、快速、可重复；真实集成测试单独文件并给足超时。
+
+### 15. create_all 不会迁移已存在的表
+- **现象**：Task 模型加 `tokens_in` 列后，本地旧 dev 库报 `no such column`。
+- **根因**：`Base.metadata.create_all` 只建缺失的表，不做 ALTER。
+- **修复**：删 dev 库重建（测试库每次重建无此问题）；Alembic 迁移在 Phase 2 接入。
+- **教训**：**加列必须配套迁移路径**；demo 阶段至少在 README 提示"模型变更后删除本地 *.db 重建"。

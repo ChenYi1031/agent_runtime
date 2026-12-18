@@ -12,7 +12,17 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 # Must run BEFORE any runtime import: config reads env at import time.
+# Load .env (LLM credentials etc.) if present — never committed to the repo.
+_ENV_FILE = ROOT / ".env"
+if _ENV_FILE.exists():
+    for line in _ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, _, value = line.partition("=")
+            os.environ.setdefault(key.strip(), value.strip())
 os.environ.setdefault("APP_ENV", "test")
+# 单元/流程测试统一用 mock provider（不依赖网络）；test_llm_real.py 显式切 real
+os.environ["LLM_PROVIDER"] = "mock"
 _TEST_DB = ROOT / ".pytest_tmp" / "test_agent_runtime.db"
 _TEST_DB.parent.mkdir(exist_ok=True)
 os.environ["DATABASE_URL"] = f"sqlite:///{_TEST_DB.as_posix()}"

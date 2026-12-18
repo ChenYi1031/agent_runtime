@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agent-runtime-postgres
+    environment:
+      POSTGRES_USER: agent_rt
+      POSTGRES_PASSWORD: agent_rt_dev
+      POSTGRES_DB: agent_runtime
+    ports:
+      - "15433:5432"
+    volumes:
+      - agent_rt_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent_rt -d agent_runtime"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    container_name: agent-runtime-redis
+    ports:
+      - "16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  agent_rt_pgdata:

@@ -37,5 +37,6 @@ def get_db():
 
 def init_db() -> None:
     from runtime import models  # noqa: F401  (register models)
+    from runtime.orchestrator import reliability  # noqa: F401  (Phase 2 tables)
 
     Base.metadata.create_all(engine)

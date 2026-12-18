@@ -95,3 +95,31 @@
 - **根因**：`Base.metadata.create_all` 只建缺失的表，不做 ALTER。
 - **修复**：删 dev 库重建（测试库每次重建无此问题）；Alembic 迁移在 Phase 2 接入。
 - **教训**：**加列必须配套迁移路径**；demo 阶段至少在 README 提示"模型变更后删除本地 *.db 重建"。
+
+## Phase 2（2026-12-18）
+
+### 16. 新模型模块必须注册进 create_all
+- **现象**：`lease/checkpoint/idempotency_record` 三张表始终不存在，executor 报 `relation "lease" does not exist`。
+- **根因**：`Base.metadata.create_all` 只建"已 import 的模型类"；`reliability.py` 没人 import，模型从未注册进 metadata。
+- **修复**：`init_db()` 里显式 `from runtime.orchestrator import reliability`。
+- **教训**：**模型文件不是"定义了就会被建表"——必须被 import 过才进 metadata**；每个新模型模块都要在 init_db 挂钩（或统一 models/__init__ 聚合导出）。
+
+### 17. fencing token 代次必须持久递增，释放租约不能删行
+- **现象**：`release_lease_any` 删行后，下一次 acquire 的 token 从 1 重新开始，新旧 Worker token 相同，fencing 检查失效。
+- **修复**：租约行不删除——释放 = `owner_id="released"` + 过期时间置过去，代次计数持续累加。
+- **教训**：**单调递增的代次计数器不能依附于会被删除的行**。 fencing 的正确性依赖"新代次 > 一切旧代次"，删除计数载体就破坏了不变量。
+
+### 18. Python 模块级变量在函数内赋值必须 global
+- **现象**：`MOCK_CRASH_AT_STEP = None`（崩溃后复位钩子）触发 `UnboundLocalError`。
+- **根因**：函数内对模块变量赋值会把它变成局部变量，除非声明 `global`。
+- **教训**：测试钩子这类"读-判-写回 None"的模式，要么 global，要么放进一个 dict 容器（`_hooks["crash_at"]`）避免赋值语义。
+
+### 19. pause/cancel 必须释放租约
+- **现象**：pause→resume 后任务永远 RUNNING 不推进：resume 的新 Worker 拿不到租约（旧 Worker 的 30s TTL 还没过），spawn 直接 return。
+- **修复**：pause/cancel 端点同步释放租约（保留代次）。
+- **教训**：**管理操作与租约生命周期要联动**；任何让 worker 停止的状态转换，都要考虑它持有的锁/租约/占位由谁清理。
+
+### 20. Docker Hub 在国内直连超时
+- **现象**：`docker compose up` 拉 redis:7-alpine 超时。
+- **修复**：compose 直接用 DaoCloud 镜像源（`docker.m.daocloud.io/library/redis:7-alpine`）；本机已有 postgres:16-alpine 无需重拉。
+- **教训**：compose 文件里写死可用镜像源比每次手动 pull 稳定；端口规划避开本机已有服务（本项目 15433/16379）。

@@ -268,6 +268,11 @@ def call_tool(
     Retry semantics: only TOOL_FAILED / OUTPUT_TOO_LARGE-style transient errors
     retry (up to max_retries); ACL/schema/tenant errors never retry (FR-16, 9.3).
 
+    Phase 2 idempotency (FR-17/18): when ctx carries idempotency fields
+    (run_id/step_id/call_index/owner_token), the call goes through the 3-state
+    table — SUCCEEDED results replay without re-execution; IN_PROGRESS is
+    taken over by a larger owner_token; FAILED resets for retry.
+
     Returns {"tool_name", "tool_version", "args", "args_digest", "result"}.
     """
     ctx = {**(ctx or {}), "session": session}
@@ -291,6 +296,39 @@ def call_tool(
         # error so the executor can degrade; real approval flow lands in Phase 3.
         raise ToolError("APPROVAL_REQUIRED", f"{tool_name} requires approval for role {role}")
 
+    # 3.5 idempotency 3-state (FR-17/18, Phase 2)
+    replayed = False
+    idem_key = None
+    owner_token = ctx.get("owner_token")
+    if ctx.get("run_id") and owner_token is not None:
+        from runtime.orchestrator.reliability_ops import idem_finish, idem_start
+        from runtime.tools.normalize import idempotency_key as compute_idem_key
+
+        idem_key = compute_idem_key(
+            tenant_id, ctx["run_id"], ctx["step_id"], tool_name, tool.version,
+            int(ctx.get("call_index", 0)), tool_args,
+        )
+        verdict = idem_start(
+            session, key=idem_key, tenant_id=tenant_id, run_id=ctx["run_id"],
+            step_id=ctx["step_id"], tool_name=tool_name,
+            call_index=int(ctx.get("call_index", 0)), owner_token=int(owner_token),
+        )
+        if verdict == "REPLAY":
+            record = idem_get_or_none(session, idem_key)
+            return {
+                "tool_name": tool_name,
+                "tool_version": tool.version,
+                "side_effect": tool.side_effect,
+                "args": normalized,
+                "args_digest": digest,
+                "result": record.result_json,
+                "attempts": 0,
+                "replayed": True,
+            }
+        if verdict == "IN_PROGRESS":
+            raise ToolError("IDEMPOTENCY_IN_PROGRESS",
+                            f"{tool_name} call is in progress under a smaller owner token")
+
     # 4. dispatch to mock implementation with retry on transient failures
     attempts = max_retries + 1
     last_error: ToolError | None = None
@@ -313,6 +351,11 @@ def call_tool(
         raise ToolOutputTooLarge(size, MAX_OUTPUT_BYTES)
     result = sanitize_output(result)
 
+    if idem_key is not None:
+        from runtime.orchestrator.reliability_ops import idem_finish
+
+        idem_finish(session, idem_key, int(owner_token), result=result)
+
     return {
         "tool_name": tool_name,
         "tool_version": tool.version,
@@ -321,7 +364,14 @@ def call_tool(
         "args_digest": digest,
         "result": result,
         "attempts": attempt + 1,
+        "replayed": replayed,
     }
+
+
+def idem_get_or_none(session: Session, key: str):
+    from runtime.orchestrator.reliability_ops import idem_get
+
+    return idem_get(session, key)
 
 
 def _dispatch_impl(tool_name: str, tenant_id: str, args: dict, ctx: dict):

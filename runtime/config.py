@@ -5,7 +5,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 APP_ENV = os.environ.get("APP_ENV", "dev")  # dev | test | prod
-DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{ROOT / 'agent_runtime.db'}")
+DATABASE_URL = os.environ.get(
+    "DATABASE_URL",
+    f"sqlite:///{ROOT / 'agent_runtime.db'}",
+)
+# Phase 2: Postgres default via compose (docker-compose.yml, port 15433)
+POSTGRES_URL = os.environ.get(
+    "POSTGRES_URL",
+    "postgresql+psycopg2://agent_rt:agent_rt_dev@localhost:15433/agent_runtime",
+)
 SEED_DIR = Path(os.environ.get("SEED_DIR", ROOT / "seed"))
 
 # Phase 0: tenant context via X-Tenant-Id header, dev/test only (FR-50)
@@ -16,6 +24,8 @@ DEFAULT_TENANT_ID = "t1"
 EXECUTOR_POLL_INTERVAL_S = float(os.environ.get("EXECUTOR_POLL_INTERVAL_S", "0.05"))
 # Optional artificial per-step delay (demo of long tasks / pause-resume tests)
 STEP_DELAY_S = float(os.environ.get("STEP_DELAY_S", "0"))
+# Lease TTL in seconds (FR-06; PRD 7 可靠性: 默认 30s, 心跳 10s)
+LEASE_TTL_S = float(os.environ.get("LEASE_TTL_S", "30"))
 
 # ---- LLM (Phase 1b, FR-09/FR-13) ----------------------------------------
 # provider: "mock" (deterministic, no network) | "real" (Anthropic-compatible)

@@ -170,6 +170,10 @@ def _transition_or_409(session: Session, task: Task, to_status: str) -> None:
 def pause_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
     task = _get_task_or_404(db, tenant_id, run_id)
     _transition_or_409(db, task, "PAUSED")
+    # Phase 2: pause 释放租约，让 resume 立即能被新 Worker 接管
+    from runtime.orchestrator.reliability_ops import release_lease_any
+
+    release_lease_any(db, run_id)
     return {"run_id": run_id, "status": "PAUSED"}
 
 
@@ -187,4 +191,7 @@ def resume_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session =
 def cancel_task(run_id: str, tenant_id: str = Depends(get_tenant), db: Session = Depends(get_db)):
     task = _get_task_or_404(db, tenant_id, run_id)
     _transition_or_409(db, task, "CANCELLED")
+    from runtime.orchestrator.reliability_ops import release_lease_any
+
+    release_lease_any(db, run_id)
     return {"run_id": run_id, "status": "CANCELLED"}

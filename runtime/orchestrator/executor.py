@@ -26,6 +26,8 @@ from runtime import config
 from runtime.db import SessionLocal
 from runtime.models import Approval, Report, Task, TaskStep, utcnow
 from runtime.orchestrator import events as events_mod
+from runtime.orchestrator.reliability_ops import (acquire_lease, new_worker_id,
+                                             release_lease, verify_lease, write_checkpoint)
 from runtime.orchestrator.state_machine import DEGRADABLE_ERROR_CODES, cas_transition
 from runtime.scenarios.loader import load_template, topological_order
 from runtime.tools import gateway
@@ -42,6 +44,20 @@ _PART_RE = re.compile(r"^([A-Za-z0-9_]+)((?:\[\d+\])*)$")
 
 _active_threads: set[str] = set()
 _lock = threading.Lock()
+
+# Phase 2 crash-simulation hooks (tests set these; PRD 12.2 MOCK_CRASH_AT_STEP)
+MOCK_CRASH_AT_STEP: str | None = None
+WORKER_ID: str | None = None
+
+
+class WorkerCrashSimulated(Exception):
+    """模拟 Worker 崩溃：中断当前 run_task 线程，任务停在步骤边界。"""
+
+
+    def __init__(self, run_id: str, step_id: str):
+        super().__init__(f"simulated worker crash at {run_id}/{step_id}")
+        self.run_id = run_id
+        self.step_id = step_id
 
 
 class UnresolvedVariable(Exception):
@@ -100,6 +116,8 @@ def spawn(run_id: str) -> None:
 def _thread_entry(run_id: str) -> None:
     try:
         run_task(run_id)
+    except WorkerCrashSimulated as exc:
+        log.warning("simulated crash: %s", exc)
     except Exception:  # noqa: BLE001
         log.exception("executor crashed for run %s", run_id)
     finally:
@@ -108,6 +126,7 @@ def _thread_entry(run_id: str) -> None:
 
 
 def run_task(run_id: str) -> None:
+    global MOCK_CRASH_AT_STEP
     session = SessionLocal()
     try:
         task = session.get(Task, run_id)
@@ -135,6 +154,14 @@ def run_task(run_id: str) -> None:
         degraded = any(ts.status == "FAILED" for ts in existing.values())
         outputs = {ts.step_id: (ts.output or {}) for ts in existing.values() if ts.status == "SUCCEEDED"}
 
+        # Phase 2: 租约获取（FR-06）——拿不到说明别的 Worker 在跑
+        worker_id = WORKER_ID or new_worker_id()
+        lease = acquire_lease(session, run_id, task.tenant_id, worker_id,
+                              ttl_s=int(config.LEASE_TTL_S))
+        if lease is None:
+            return  # 另一个存活 Worker 持有租约
+        fencing_token = lease["fencing_token"]
+
         for step in steps:
             if step["step_id"] in existing:
                 continue
@@ -142,6 +169,8 @@ def run_task(run_id: str) -> None:
             task = session.get(Task, run_id)
             if task is None or task.status != "RUNNING":
                 return  # paused / cancelled / waiting approval: stop at boundary
+            if not verify_lease(session, run_id, worker_id, fencing_token):
+                return  # 租约丢失（LEASE_LOST）：自杀，等新 Worker 接管
 
             # FR-10 loop budget: tokens / wall time hard stop
             budget_error = _check_budget(session, task)
@@ -149,7 +178,12 @@ def run_task(run_id: str) -> None:
                 _fail_task(session, run_id, budget_error)
                 return
 
-            outcome = _execute_step(session, task, step, outputs)
+            # MOCK_CRASH_AT_STEP：在指定步骤开头模拟 Worker 崩溃（进程级退出由测试控制）
+            if MOCK_CRASH_AT_STEP and step["step_id"] == MOCK_CRASH_AT_STEP:
+                MOCK_CRASH_AT_STEP = None  # 只触发一次
+                raise WorkerCrashSimulated(run_id, step["step_id"])
+
+            outcome = _execute_step(session, task, step, outputs, fencing_token=fencing_token)
             if outcome["status"] == "WAITING_APPROVAL":
                 return  # s6b stopped the run
             if outcome["status"] == "FAILED":
@@ -165,6 +199,7 @@ def run_task(run_id: str) -> None:
             if cas_transition(session, task, final_status):
                 task.finished_at = utcnow()
                 session.commit()
+                release_lease(session, run_id, worker_id)
                 events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
                                         payload={"from": "RUNNING", "to": final_status})
     finally:
@@ -199,7 +234,8 @@ def _upsert_step(session: Session, task: Task, step: dict, **fields) -> TaskStep
     return row
 
 
-def _execute_step(session: Session, task: Task, step: dict, outputs: dict) -> dict:
+def _execute_step(session: Session, task: Task, step: dict, outputs: dict,
+                  fencing_token: int = 0) -> dict:
     step_id = step["step_id"]
     # 可配置步间延迟：模拟长任务（PRD 16 风险表"30 分钟任务 Demo 难演示"），测试 pause/resume
     delay = config.STEP_DELAY_S
@@ -207,6 +243,14 @@ def _execute_step(session: Session, task: Task, step: dict, outputs: dict) -> di
         time.sleep(delay)
     context = {"input": task.input or {}, "steps": {sid: {"output": out} for sid, out in outputs.items()}}
     row = _upsert_step(session, task, step, status="RUNNING", started_at=utcnow())
+    # FR-05: Step 边界必写 checkpoint（fencing token CAS 保护）
+    ck = write_checkpoint(session, task.id, step_id, task.tenant_id, fencing_token,
+                          {"entered": True, "type": step.get("type")})
+    if not ck["ok"]:
+        # 旧 Worker 延迟回写被拒：自杀（PRD 13.2 / 8.3-2）
+        raise WorkerCrashSimulated(task.id, step_id)
+    events_mod.append_event(session, task.tenant_id, task.id, "checkpoint_saved", step_id=step_id,
+                            payload={"version": ck["version"], "fencing_token": ck["fencing_token"]})
     events_mod.append_event(session, task.tenant_id, task.id, "step_started", step_id=step_id,
                             payload={"name": step.get("name"), "type": step.get("type")})
     session.expire_all()
@@ -219,7 +263,7 @@ def _execute_step(session: Session, task: Task, step: dict, outputs: dict) -> di
                             f"unresolved variable {exc.path} (fail-closed)")
 
     try:
-        result = _dispatch_step(session, task, step, params, context)
+        result = _dispatch_step(session, task, step, params, context, fencing_token)
     except ToolError as exc:
         return _step_failed(session, task, step, row, exc.code, exc.message)
     except UnresolvedVariable as exc:
@@ -257,11 +301,13 @@ def _step_failed(session: Session, task: Task, step: dict, row: TaskStep, error_
 
 # ------------------------------------------------------------- step dispatch
 
-def _dispatch_step(session: Session, task: Task, step: dict, params: dict, context: dict) -> dict:
+def _dispatch_step(session: Session, task: Task, step: dict, params: dict, context: dict,
+                   fencing_token: int = 0) -> dict:
     stype = step.get("type")
     ctx = {
         "run_id": task.id, "step_id": step["step_id"], "actor_id": task.user_id,
         "user_id": task.user_id, "trace_id": task.id,
+        "owner_token": fencing_token, "call_index": 0,
     }
 
     if stype == "tool_call" or (stype == "validate" and step.get("tool")):

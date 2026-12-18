@@ -204,43 +204,20 @@ def _impl_audit_write(tenant_id: str, args: dict, ctx: dict) -> dict:
 
 
 def _impl_memory_write(tenant_id: str, args: dict, ctx: dict) -> dict:
-    # Phase 4 will do conflict resolution / supersede; Phase 0 keeps latest row per (entity, attribute)
-    from runtime.models import Memory
+    """Phase 4: conflict resolution + superseded_by version chain (FR-28)."""
+    from runtime.memory.service import write_memory
 
-    existing = (
-        ctx["session"]
-        .query(Memory)
-        .filter(
-            Memory.tenant_id == tenant_id,
-            Memory.user_id == ctx.get("user_id", "system"),
-            Memory.layer == "long_term",
-            Memory.entity == args["entity"],
-            Memory.attribute == args["attribute"],
-            Memory.superseded_by.is_(None),
-        )
-        .first()
-    )
-    if existing is not None:
-        existing.superseded_by = existing.id + 1  # mark superseded; new version row below
-        new_version = existing.version + 1
-    else:
-        new_version = 1
-    row = Memory(
-        tenant_id=tenant_id,
+    result = write_memory(
+        ctx["session"], tenant_id=tenant_id,
         user_id=ctx.get("user_id", "system"),
-        layer="long_term",
-        entity=args["entity"],
-        attribute=args["attribute"],
+        entity=args["entity"], attribute=args["attribute"],
         content=args["content"],
-        importance=args.get("importance", 0.5),
-        version=new_version,
+        importance=float(args.get("importance", 0.5)),
         source_run_id=ctx.get("run_id"),
     )
-    ctx["session"].add(row)
-    return {"written": True, "entity": args["entity"], "attribute": args["attribute"], "version": new_version}
+    return {"written": True, "entity": args["entity"], "attribute": args["attribute"],
+            "version": result["version"], "conflict": result["conflict"]}
 
-
-# ------------------------------------------------------------------ gateway
 
 def get_tool(session: Session, tool_name: str) -> ToolRegistry:
     row = (

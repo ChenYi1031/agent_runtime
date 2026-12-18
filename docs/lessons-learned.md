@@ -146,3 +146,17 @@
 - **现象**：`consume_token_atomic` 单测里 approval 没填 approver_id，create_token 插 approval_token 违反 NOT NULL。
 - **根因**：PRD 要求 approval_token 除 consumed_at 外 NOT NULL；测试 fixture 忘了 approval 已"批准"（有 approver）这个前提。
 - **教训**：单测造数据也要满足表级约束的真实前提；fixture 就是合约的一部分。
+
+## Phase 4（2026-12-18）
+
+### 25. 切片替换吃掉"位置在后"的无关函数
+- **现象**：替换 `_impl_memory_write` 后 `call_tool/get_tool/_dispatch_impl` 全部消失，`AttributeError: no attribute 'call_tool'`。
+- **根因**：用 `src.index(旧函数头)` 到 `src.index("\n\n\n_IMPLS")` 做区间替换，但这区间里除了目标函数还有 4 个无关函数（定义顺序：memory_write → get_tool → call_tool → … → _IMPLS）。
+- **修复**：按行定位函数起止（下一个 `def get_tool` 前），逐行重建。
+- **教训**：**区间替换必须先确认区间内没有其他定义**——最稳的锚点是"下一个顶层 def/class"，而不是下一个数据结构；Python 里函数定义顺序和逻辑分组常不一致。
+
+### 26. 同 key 记忆写入必须一律 supersede
+- **现象**：内容相似（diff 相似度 0.92）的第二次写入没走版本链，检索出 2 条有效记录。
+- **根因**：把"supersede"和"conflict"两个概念绑在了一起——只有冲突才 supersede。
+- **修复**：同 entity+attribute 写入一律 supersede 旧版（版本链是主键语义）；相似度只决定是否额外标记 conflict（人工确认队列）。
+- **教训**：**版本链（key 语义）与冲突检测（内容语义）是正交的两件事**；PRD FR-28"实体+属性主键 + superseded_by"说的就是前者。

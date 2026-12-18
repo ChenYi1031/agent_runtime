@@ -204,6 +204,7 @@ class Memory(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     importance: Mapped[float] = mapped_column(Float, default=0.5)
     confidence: Mapped[float] = mapped_column(Float, default=0.8)
+    conflict: Mapped[bool] = mapped_column(Boolean, default=False)  # 与上一版内容冲突（人工确认队列, PRD 11.4）
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     superseded_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

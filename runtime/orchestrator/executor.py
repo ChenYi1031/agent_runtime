@@ -367,23 +367,18 @@ def _parse_structured_or_fail(step: dict, raw: Any) -> dict:
 
 
 def _memory_read(session: Session, task: Task, step: dict, params: dict) -> dict:
-    """memory_read: 检索长期记忆（Phase 1a 最小实现；pgvector 在 Phase 4）。
+    """memory_read: 检索长期记忆（Phase 4 统一走 memory service）。
 
     强制 tenant 过滤 (FR-30)；查不到返回空结果而非报错（首跑无历史是常态）。
     """
-    from runtime.models import Memory
+    from runtime.memory.service import search_memories
 
-    entity = str(params.get("entity", ""))
-    attribute = params.get("attribute")
-    query = session.query(Memory).filter(
-        Memory.tenant_id == task.tenant_id,
-        Memory.superseded_by.is_(None),
+    rows = search_memories(
+        session, tenant_id=task.tenant_id,
+        entity=str(params.get("entity", "")) or None,
+        attribute=params.get("attribute"),
+        top_k=int(params.get("top_k", 5)),
     )
-    if entity:
-        query = query.filter(Memory.entity == entity)
-    if attribute:
-        query = query.filter(Memory.attribute == attribute)
-    rows = query.order_by(Memory.importance.desc()).limit(int(params.get("top_k", 5))).all()
     return {
         "memories": [
             {"entity": m.entity, "attribute": m.attribute, "content": m.content,

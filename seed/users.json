@@ -1,0 +1,28 @@
+[
+  {"user_id": "t1_admin_1", "tenant_id": "t1", "role": "admin", "email": "t1_admin_1@example.test"},
+  {"user_id": "t1_analyst_1", "tenant_id": "t1", "role": "analyst", "email": "t1_analyst_1@example.test"},
+  {"user_id": "t1_intern_1", "tenant_id": "t1", "role": "intern", "email": "t1_intern_1@example.test"},
+  {"user_id": "t1_approver_1", "tenant_id": "t1", "role": "approver", "email": "t1_approver_1@example.test"},
+  {"user_id": "t1_risk_approver_1", "tenant_id": "t1", "role": "risk_approver", "email": "t1_risk_approver_1@example.test"},
+  {"user_id": "t1_compliance_officer_1", "tenant_id": "t1", "role": "compliance_officer", "email": "t1_compliance_1@example.test"},
+  {"user_id": "t1_evaluator_1", "tenant_id": "t1", "role": "evaluator", "email": "t1_evaluator_1@example.test"},
+  {"user_id": "t1_system_1", "tenant_id": "t1", "role": "system", "email": "t1_system_1@example.test"},
+
+  {"user_id": "t2_admin_1", "tenant_id": "t2", "role": "admin", "email": "t2_admin_1@example.test"},
+  {"user_id": "t2_analyst_1", "tenant_id": "t2", "role": "analyst", "email": "t2_analyst_1@example.test"},
+  {"user_id": "t2_intern_1", "tenant_id": "t2", "role": "intern", "email": "t2_intern_1@example.test"},
+  {"user_id": "t2_approver_1", "tenant_id": "t2", "role": "approver", "email": "t2_approver_1@example.test"},
+  {"user_id": "t2_risk_approver_1", "tenant_id": "t2", "role": "risk_approver", "email": "t2_risk_approver_1@example.test"},
+  {"user_id": "t2_compliance_officer_1", "tenant_id": "t2", "role": "compliance_officer", "email": "t2_compliance_1@example.test"},
+  {"user_id": "t2_evaluator_1", "tenant_id": "t2", "role": "evaluator", "email": "t2_evaluator_1@example.test"},
+  {"user_id": "t2_system_1", "tenant_id": "t2", "role": "system", "email": "t2_system_1@example.test"},
+
+  {"user_id": "t3_admin_1", "tenant_id": "t3", "role": "admin", "email": "t3_admin_1@example.test"},
+  {"user_id": "t3_analyst_1", "tenant_id": "t3", "role": "analyst", "email": "t3_analyst_1@example.test"},
+  {"user_id": "t3_intern_1", "tenant_id": "t3", "role": "intern", "email": "t3_intern_1@example.test"},
+  {"user_id": "t3_approver_1", "tenant_id": "t3", "role": "approver", "email": "t3_approver_1@example.test"},
+  {"user_id": "t3_risk_approver_1", "tenant_id": "t3", "role": "risk_approver", "email": "t3_risk_approver_1@example.test"},
+  {"user_id": "t3_compliance_officer_1", "tenant_id": "t3", "role": "compliance_officer", "email": "t3_compliance_1@example.test"},
+  {"user_id": "t3_evaluator_1", "tenant_id": "t3", "role": "evaluator", "email": "t3_evaluator_1@example.test"},
+  {"user_id": "t3_system_1", "tenant_id": "t3", "role": "system", "email": "t3_system_1@example.test"}
+]

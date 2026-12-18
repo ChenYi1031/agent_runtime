@@ -1,0 +1,444 @@
+"""Phase 0 step executor: in-process background thread, step-at-a-time.
+
+Responsibilities (PRD Phase 0 DoD):
+- scenario-driven execution (no hardcoded steps, FR-47);
+- variable interpolation with fail-closed on unresolved refs (PRD 5.4);
+- s6a mock draft with executed=false + recomputable draft_digest (PRD 5.5);
+- s6b approval gate -> freeze + approval row + WAITING_APPROVAL;
+- pause/cancel observed at step boundaries (FR-03);
+- FORBIDDEN_TOOL degrades to PARTIAL_SUCCEEDED (FR-08);
+- report finalize at s7 (FR-49): no-approval template -> final/executed=false.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+import time
+import uuid
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from runtime import config
+from runtime.db import SessionLocal
+from runtime.models import Approval, Report, Task, TaskStep, utcnow
+from runtime.orchestrator import events as events_mod
+from runtime.orchestrator.state_machine import DEGRADABLE_ERROR_CODES, cas_transition
+from runtime.scenarios.loader import load_template, topological_order
+from runtime.tools import gateway
+from runtime.tools.gateway import ToolError
+from runtime.tools.normalize import args_digest
+
+log = logging.getLogger("executor")
+
+VAR_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
+
+_active_threads: set[str] = set()
+_lock = threading.Lock()
+
+
+class UnresolvedVariable(Exception):
+    def __init__(self, path: str):
+        super().__init__(f"unresolved variable: {path}")
+        self.path = path
+        self.code = "TOOL_SCHEMA_INVALID"
+
+
+def interpolate(params: Any, context: dict) -> Any:
+    """Resolve {{input.x}} / {{steps.sX.output.y}}; unresolved -> fail-closed.
+
+    A string that is exactly one variable keeps the referenced value's type
+    (e.g. lists pass through); embedded variables are stringified.
+    """
+    def resolve(path: str) -> Any:
+        node: Any = context
+        for part in path.split("."):
+            if isinstance(node, dict) and part in node:
+                node = node[part]
+            else:
+                raise UnresolvedVariable(path)
+        if node is None:
+            raise UnresolvedVariable(path)
+        return node
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, str):
+            match = VAR_RE.fullmatch(value.strip())
+            if match:
+                return resolve(match.group(1))
+            return VAR_RE.sub(lambda m: str(resolve(m.group(1))), value)
+        if isinstance(value, dict):
+            return {k: walk(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    return walk(params)
+
+
+def spawn(run_id: str) -> None:
+    """Run the task in a background thread unless it is already running."""
+    with _lock:
+        if run_id in _active_threads:
+            return
+        _active_threads.add(run_id)
+    thread = threading.Thread(target=_thread_entry, args=(run_id,), daemon=True, name=f"exec-{run_id}")
+    thread.start()
+
+
+def _thread_entry(run_id: str) -> None:
+    try:
+        run_task(run_id)
+    except Exception:  # noqa: BLE001
+        log.exception("executor crashed for run %s", run_id)
+    finally:
+        with _lock:
+            _active_threads.discard(run_id)
+
+
+def run_task(run_id: str) -> None:
+    session = SessionLocal()
+    try:
+        task = session.get(Task, run_id)
+        if task is None:
+            return
+        if task.status == "PENDING":
+            if not cas_transition(session, task, "RUNNING"):
+                return  # lost the race
+            events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
+                                    payload={"from": "PENDING", "to": "RUNNING"})
+
+        scenario = load_template(session, task.scenario_id, task.scenario_version)
+        events_mod.append_event(session, task.tenant_id, run_id, "plan_generated",
+                                payload={"scenario_id": task.scenario_id,
+                                         "step_ids": [s["step_id"] for s in scenario["steps"]]})
+
+        steps = topological_order(scenario)
+        done_states = {"SUCCEEDED", "FAILED"}
+        existing = {
+            ts.step_id: ts
+            for ts in session.query(TaskStep).filter(TaskStep.run_id == run_id).all()
+        }
+        degraded = any(ts.status == "FAILED" for ts in existing.values())
+        outputs = {ts.step_id: (ts.output or {}) for ts in existing.values() if ts.status == "SUCCEEDED"}
+
+        for step in steps:
+            if step["step_id"] in existing:
+                continue
+            session.expire_all()
+            task = session.get(Task, run_id)
+            if task is None or task.status != "RUNNING":
+                return  # paused / cancelled / waiting approval: stop at boundary
+
+            outcome = _execute_step(session, task, step, outputs)
+            if outcome["status"] == "WAITING_APPROVAL":
+                return  # s6b stopped the run
+            if outcome["status"] == "FAILED":
+                if outcome["error_code"] not in DEGRADABLE_ERROR_CODES:
+                    _fail_task(session, run_id, outcome["error_code"])
+                    return
+                degraded = True
+
+        session.expire_all()
+        task = session.get(Task, run_id)
+        if task is not None and task.status == "RUNNING":
+            final_status = "PARTIAL_SUCCEEDED" if degraded else "SUCCEEDED"
+            if cas_transition(session, task, final_status):
+                events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
+                                        payload={"from": "RUNNING", "to": final_status})
+    finally:
+        session.close()
+
+
+def _fail_task(session: Session, run_id: str, error_code: str) -> None:
+    session.expire_all()
+    task = session.get(Task, run_id)
+    if task is None or task.status != "RUNNING":
+        return
+    # 先写 error_code 再 CAS 终态：观察到 FAILED 时 error_code 必然已提交
+    task.error_code = error_code
+    session.commit()
+    if cas_transition(session, task, "FAILED"):
+        events_mod.append_event(session, task.tenant_id, run_id, "task_status_changed",
+                                payload={"from": "RUNNING", "to": "FAILED", "error_code": error_code})
+
+
+def _upsert_step(session: Session, task: Task, step: dict, **fields) -> TaskStep:
+    row = session.query(TaskStep).filter(TaskStep.run_id == task.id, TaskStep.step_id == step["step_id"]).first()
+    if row is None:
+        row = TaskStep(
+            run_id=task.id, tenant_id=task.tenant_id, step_id=step["step_id"],
+            name=step.get("name", ""), type=step.get("type", ""),
+            tool=step.get("tool"), status="PENDING",
+        )
+        session.add(row)
+    for key, value in fields.items():
+        setattr(row, key, value)
+    session.commit()
+    return row
+
+
+def _execute_step(session: Session, task: Task, step: dict, outputs: dict) -> dict:
+    step_id = step["step_id"]
+    # 可配置步间延迟：模拟长任务（PRD 16 风险表"30 分钟任务 Demo 难演示"），测试 pause/resume
+    delay = config.STEP_DELAY_S
+    if delay:
+        time.sleep(delay)
+    context = {"input": task.input or {}, "steps": {sid: {"output": out} for sid, out in outputs.items()}}
+    row = _upsert_step(session, task, step, status="RUNNING", started_at=utcnow())
+    events_mod.append_event(session, task.tenant_id, task.id, "step_started", step_id=step_id,
+                            payload={"name": step.get("name"), "type": step.get("type")})
+    session.expire_all()
+    task = session.get(Task, task.id)
+
+    try:
+        params = interpolate(step.get("params") or {}, context)
+    except UnresolvedVariable as exc:
+        return _step_failed(session, task, step, row, exc.code,
+                            f"unresolved variable {exc.path} (fail-closed)")
+
+    try:
+        result = _dispatch_step(session, task, step, params, context)
+    except ToolError as exc:
+        return _step_failed(session, task, step, row, exc.code, exc.message)
+    except UnresolvedVariable as exc:
+        return _step_failed(session, task, step, row, exc.code, str(exc))
+
+    # success bookkeeping
+    row.status = "SUCCEEDED"
+    row.output = result
+    row.args_digest = result.get("args_digest")
+    row.draft_digest = result.get("draft_digest")
+    row.call_index = 0
+    row.finished_at = utcnow()
+    session.commit()
+    outputs[step_id] = result
+    session.expire_all()
+    task = session.get(Task, task.id)
+    task.current_step_id = step_id
+    session.commit()
+    events_mod.append_event(session, task.tenant_id, task.id, "step_completed", step_id=step_id,
+                            payload={"type": step.get("type")})
+    return {"status": "SUCCEEDED"}
+
+
+def _step_failed(session: Session, task: Task, step: dict, row: TaskStep, error_code: str, message: str) -> dict:
+    row.status = "FAILED"
+    row.error_code = error_code
+    row.finished_at = utcnow()
+    session.commit()
+    events_mod.append_event(session, task.tenant_id, task.id, "step_failed", step_id=step["step_id"],
+                            payload={"error_code": error_code, "message": message})
+    if error_code in DEGRADABLE_ERROR_CODES:
+        return {"status": "FAILED", "error_code": error_code, "degraded": True}
+    return {"status": "FAILED", "error_code": error_code}
+
+
+# ------------------------------------------------------------- step dispatch
+
+def _dispatch_step(session: Session, task: Task, step: dict, params: dict, context: dict) -> dict:
+    stype = step.get("type")
+    ctx = {
+        "run_id": task.id, "step_id": step["step_id"], "actor_id": task.user_id,
+        "user_id": task.user_id, "trace_id": task.id,
+    }
+
+    if stype == "tool_call" or (stype == "validate" and step.get("tool")):
+        call = gateway.call_tool(
+            session, tenant_id=task.tenant_id, role=_role_of(session, task),
+            tool_name=step["tool"], tool_args=params, ctx=ctx,
+        )
+        result = call["result"]
+        events_mod.append_event(session, task.tenant_id, task.id, "tool_call", step_id=step["step_id"],
+                                payload={"tool": step["tool"], "args_digest": call["args_digest"]})
+        events_mod.append_event(session, task.tenant_id, task.id, "tool_result", step_id=step["step_id"],
+                                payload={"tool": step["tool"], "result": result})
+        if step.get("type") == "validate":
+            return _finalize_report(session, task, params, result, call["args_digest"])
+        return {"args_digest": call["args_digest"], **result}
+
+    if stype == "llm_generate":
+        return _mock_llm_generate(session, task, step, params)
+
+    if stype == "approval_gate":
+        return _approval_gate(session, task, step, params)
+
+    if stype == "memory_write":
+        # 系统内部写由系统 Worker 身份执行（PRD 2: system 角色），审计记录仍挂原发起人
+        return _system_write(session, task, step, params, {**ctx, "role": "system"})
+
+    raise ToolError("TOOL_FAILED", f"step type {stype} not supported in Phase 0")
+
+
+def _role_of(session: Session, task: Task) -> str:
+    from runtime.models import User
+
+    user = session.get(User, task.user_id)
+    return user.role if user else "system"
+
+
+# ---- s6a/s5: deterministic mock LLM generation (PRD 5.5, Phase 0 不接 LLM)
+
+def _mock_llm_generate(session: Session, task: Task, step: dict, params: dict) -> dict:
+    if step["step_id"] == "s6a":
+        return _mock_suggest_draft(task, params)
+    return _mock_report_draft(session, task, params)
+
+
+def _mock_suggest_draft(task: Task, params: dict) -> dict:
+    """s6a: 生成调仓建议草稿 — executed=false, draft_digest 可复算."""
+    templates = gateway._load_mock("trade_suggest.json")
+    risk_level = params.get("risk_level")
+    template = next((t for t in templates if t["risk_level"] == risk_level), templates[0])
+    suggestions = template["suggestions"]
+    draft_digest = args_digest(suggestions)  # sha256(canonical_json(normalize_args(draft)))
+    return {
+        "suggestions": suggestions,
+        "executed": False,  # 建议草稿不得置 true（PRD 8.3-10）
+        "draft_ref": f"mock:trade_suggest/{template['suggest_id']}",
+        "draft_digest": draft_digest,
+        "disclaimer": template["disclaimer"],
+    }
+
+
+def _mock_report_draft(session: Session, task: Task, params: dict) -> dict:
+    """s5: 只出草稿（FR-49）—— report row status=draft."""
+    content = {
+        "title": f"客户 {params.get('customer_id')} 投资复盘报告",
+        "customer_id": params.get("customer_id"),
+        "risk_level": params.get("risk_level"),
+        "total_market_value": params.get("total_market_value"),
+        "report_count": params.get("report_count"),
+        "status": "draft",
+    }
+    report = Report(
+        tenant_id=task.tenant_id, run_id=task.id, report_version=1, status="draft",
+        content=content, content_hash=args_digest(content),
+        model_version=task.model_version, harness_version=task.harness_version,
+        executed=False,
+    )
+    session.add(report)
+    session.commit()
+    return {"report_draft": content, "report_id": report.id, "args_digest": args_digest(content)}
+
+
+# ---- s7: 合规校验 + 报告 finalize（FR-49）
+
+def _finalize_report(session: Session, task: Task, params: dict, compliance_result: dict, args_digest_value: str) -> dict:
+    report = (
+        session.query(Report)
+        .filter(Report.run_id == task.id)
+        .order_by(Report.report_version.desc())
+        .first()
+    )
+    if report is None:
+        raise ToolError("TOOL_FAILED", "report draft missing: s5 did not run")
+
+    if not compliance_result.get("passed"):
+        report.status = "invalid"
+        session.commit()
+        raise ToolError("COMPLIANCE_FAILED",
+                        "compliance violations: " + json.dumps(compliance_result.get("violations", []), ensure_ascii=False))
+
+    # 无业务审批模板：status=final、executed=false、审批字段为 null 合法（PRD 10.3）
+    report.status = "final"
+    report.executed = False
+    report.draft_approval_id = None
+    report.execution_approval_id = None
+    report.approved_by = None
+    report.args_digest = None  # executed=false -> args_digest 可为 null
+    content = dict(report.content or {})
+    content["compliance"] = {"passed": True}
+    content["finalized_at_step"] = "s7"
+    report.content = content
+    report.content_hash = args_digest(content)
+    session.commit()
+    events_mod.append_event(session, task.tenant_id, task.id, "report_finalized",
+                            payload={"report_id": report.id, "status": "final", "executed": False})
+    return {"passed": True, "violations": [], "report_finalized": True, "args_digest": args_digest_value}
+
+
+# ---- s6b: approval gate（PRD 5.5）
+
+def _approval_gate(session: Session, task: Task, step: dict, params: dict) -> dict:
+    row_s6a = (
+        session.query(TaskStep)
+        .filter(TaskStep.run_id == task.id, TaskStep.step_id == "s6a")
+        .first()
+    )
+    s6a_output = (row_s6a.output if row_s6a else None) or {}
+    if not s6a_output:
+        raise ToolError("TOOL_FAILED", "s6a draft output missing; cannot open approval gate")
+
+    draft_digest = params.get("draft_digest") or s6a_output.get("draft_digest")
+    draft_ref = params.get("draft_ref") or s6a_output.get("draft_ref")
+    frozen_args = {"draft_ref": draft_ref, "draft_digest": draft_digest, "suggestions": s6a_output.get("suggestions")}
+    args_digest_value = args_digest(frozen_args)
+
+    approval = Approval(
+        id=uuid.uuid4().hex[:16],
+        tenant_id=task.tenant_id,
+        run_id=task.id,
+        step_id=step["step_id"],
+        approval_type="draft",
+        tool_name=None,
+        frozen_args=frozen_args,
+        args_digest=args_digest_value,
+        draft_digest=draft_digest,
+        draft_ref=draft_ref,
+        requester_id=task.user_id,
+        required_approver_role=step.get("approval_role", "risk_approver"),
+        status="pending",
+        approval_policy=step.get("approval_policy", "FAIL_ON_REJECT"),
+    )
+    session.add(approval)
+
+    row = session.query(TaskStep).filter(TaskStep.run_id == task.id, TaskStep.step_id == step["step_id"]).first()
+    if row is not None:
+        row.status = "SUCCEEDED"
+        row.output = {"approval_id": approval.id, "draft_digest": draft_digest,
+                      "approval_required": True, "args_digest": args_digest_value}
+        row.frozen_args = frozen_args
+        row.args_digest = args_digest_value
+        row.draft_digest = draft_digest
+        row.finished_at = utcnow()
+    task.current_step_id = step["step_id"]
+    session.commit()
+
+    events_mod.append_event(session, task.tenant_id, task.id, "approval_required",
+                            step_id=step["step_id"],
+                            payload={"approval_id": approval.id, "approval_type": "draft",
+                                     "required_role": approval.required_approver_role,
+                                     "draft_digest": draft_digest})
+    if cas_transition(session, task, "WAITING_APPROVAL"):
+        events_mod.append_event(session, task.tenant_id, task.id, "task_status_changed",
+                                payload={"from": "RUNNING", "to": "WAITING_APPROVAL",
+                                         "approval_id": approval.id})
+    return {"approval_id": approval.id, "approval_required": True}
+
+
+# ---- s8: 系统写（audit + memory；Phase 4 扩展冲突消解）
+
+def _system_write(session: Session, task: Task, step: dict, params: dict, ctx: dict) -> dict:
+    role = ctx.get("role", "system")
+    audit_call = gateway.call_tool(
+        session, tenant_id=task.tenant_id, role=role,
+        tool_name="audit.write", tool_args=params, ctx=ctx,
+    )
+    memory_call = gateway.call_tool(
+        session, tenant_id=task.tenant_id, role=role,
+        tool_name="memory.write",
+        tool_args={
+            "entity": params.get("resource", task.id),
+            "attribute": "last_review",
+            "content": f"review finalized via run {task.id}",
+            "importance": 0.6,
+        },
+        ctx=ctx,
+    )
+    return {
+        "args_digest": audit_call["args_digest"],
+        "audit": audit_call["result"],
+        "memory": memory_call["result"],
+    }

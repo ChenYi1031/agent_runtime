@@ -1,0 +1,273 @@
+[
+  {
+    "product_id": "p001",
+    "name": "产品001",
+    "industry": "新能源",
+    "risk_level": "balanced",
+    "expected_return": 0.0609,
+    "fee": 0.0086,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p002",
+    "name": "产品002",
+    "industry": "消费",
+    "risk_level": "aggressive",
+    "expected_return": 0.0377,
+    "fee": 0.0042,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p003",
+    "name": "产品003",
+    "industry": "医药",
+    "risk_level": "conservative",
+    "expected_return": 0.0425,
+    "fee": 0.009,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p004",
+    "name": "产品004",
+    "industry": "半导体",
+    "risk_level": "balanced",
+    "expected_return": 0.0357,
+    "fee": 0.0082,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p005",
+    "name": "产品005",
+    "industry": "地产",
+    "risk_level": "aggressive",
+    "expected_return": 0.0894,
+    "fee": 0.0063,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p006",
+    "name": "产品006",
+    "industry": "传媒",
+    "risk_level": "conservative",
+    "expected_return": 0.0966,
+    "fee": 0.0104,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p007",
+    "name": "产品007",
+    "industry": "化工",
+    "risk_level": "conservative",
+    "expected_return": 0.15,
+    "fee": 0.0128,
+    "min_amount": 100000,
+    "mismatch": true
+  },
+  {
+    "product_id": "p008",
+    "name": "产品008",
+    "industry": "军工",
+    "risk_level": "aggressive",
+    "expected_return": 0.0359,
+    "fee": 0.0082,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p009",
+    "name": "产品009",
+    "industry": "家电",
+    "risk_level": "conservative",
+    "expected_return": 0.0295,
+    "fee": 0.0144,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p010",
+    "name": "产品010",
+    "industry": "银行",
+    "risk_level": "balanced",
+    "expected_return": 0.1143,
+    "fee": 0.0125,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p011",
+    "name": "产品011",
+    "industry": "新能源",
+    "risk_level": "aggressive",
+    "expected_return": 0.0235,
+    "fee": 0.0064,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p012",
+    "name": "产品012",
+    "industry": "消费",
+    "risk_level": "conservative",
+    "expected_return": 0.0676,
+    "fee": 0.0037,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p013",
+    "name": "产品013",
+    "industry": "医药",
+    "risk_level": "balanced",
+    "expected_return": 0.0458,
+    "fee": 0.0045,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p014",
+    "name": "产品014",
+    "industry": "半导体",
+    "risk_level": "aggressive",
+    "expected_return": 0.0243,
+    "fee": 0.0144,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p015",
+    "name": "产品015",
+    "industry": "地产",
+    "risk_level": "conservative",
+    "expected_return": 0.0636,
+    "fee": 0.0015,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p016",
+    "name": "产品016",
+    "industry": "传媒",
+    "risk_level": "balanced",
+    "expected_return": 0.0895,
+    "fee": 0.0128,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p017",
+    "name": "产品017",
+    "industry": "化工",
+    "risk_level": "aggressive",
+    "expected_return": 0.057,
+    "fee": 0.0076,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p018",
+    "name": "产品018",
+    "industry": "军工",
+    "risk_level": "conservative",
+    "expected_return": 0.079,
+    "fee": 0.0086,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p019",
+    "name": "产品019",
+    "industry": "家电",
+    "risk_level": "balanced",
+    "expected_return": 0.0683,
+    "fee": 0.0149,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p020",
+    "name": "产品020",
+    "industry": "银行",
+    "risk_level": "aggressive",
+    "expected_return": 0.0884,
+    "fee": 0.0058,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p021",
+    "name": "产品021",
+    "industry": "新能源",
+    "risk_level": "conservative",
+    "expected_return": 0.0244,
+    "fee": 0.0032,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p022",
+    "name": "产品022",
+    "industry": "消费",
+    "risk_level": "balanced",
+    "expected_return": 0.1083,
+    "fee": 0.0091,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p023",
+    "name": "产品023",
+    "industry": "医药",
+    "risk_level": "aggressive",
+    "expected_return": 0.0847,
+    "fee": 0.0086,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p024",
+    "name": "产品024",
+    "industry": "半导体",
+    "risk_level": "conservative",
+    "expected_return": 0.0763,
+    "fee": 0.0067,
+    "min_amount": 50000
+  },
+  {
+    "product_id": "p025",
+    "name": "产品025",
+    "industry": "地产",
+    "risk_level": "balanced",
+    "expected_return": 0.054,
+    "fee": 0.0127,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p026",
+    "name": "产品026",
+    "industry": "传媒",
+    "risk_level": "aggressive",
+    "expected_return": 0.0917,
+    "fee": 0.015,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p027",
+    "name": "产品027",
+    "industry": "化工",
+    "risk_level": "conservative",
+    "expected_return": 0.0876,
+    "fee": 0.0076,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p028",
+    "name": "产品028",
+    "industry": "军工",
+    "risk_level": "balanced",
+    "expected_return": 0.0379,
+    "fee": 0.01,
+    "min_amount": 10000
+  },
+  {
+    "product_id": "p029",
+    "name": "产品029",
+    "industry": "家电",
+    "risk_level": "aggressive",
+    "expected_return": 0.082,
+    "fee": 0.0051,
+    "min_amount": 100000
+  },
+  {
+    "product_id": "p030",
+    "name": "产品030",
+    "industry": "银行",
+    "risk_level": "conservative",
+    "expected_return": 0.0263,
+    "fee": 0.002,
+    "min_amount": 50000
+  }
+]

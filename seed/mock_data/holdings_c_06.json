@@ -1,0 +1,148 @@
+{
+  "customer_id": "c_06",
+  "tenant_id": "t1",
+  "holdings": [
+    {
+      "symbol": "S003",
+      "qty": 2262,
+      "cost": 42.91,
+      "market_value": 92252.83,
+      "industry": "传媒"
+    },
+    {
+      "symbol": "S006",
+      "qty": 516,
+      "cost": 11.92,
+      "market_value": 6270.23,
+      "industry": "化工"
+    },
+    {
+      "symbol": "S009",
+      "qty": 2366,
+      "cost": 8.31,
+      "market_value": 19335.52,
+      "industry": "军工"
+    },
+    {
+      "symbol": "S012",
+      "qty": 1171,
+      "cost": 52.78,
+      "market_value": 59010.67,
+      "industry": "家电"
+    },
+    {
+      "symbol": "S015",
+      "qty": 3719,
+      "cost": 46.38,
+      "market_value": 176122.35,
+      "industry": "银行"
+    },
+    {
+      "symbol": "S018",
+      "qty": 179,
+      "cost": 13.39,
+      "market_value": 2943.33,
+      "industry": "新能源"
+    },
+    {
+      "symbol": "S021",
+      "qty": 1321,
+      "cost": 45.92,
+      "market_value": 71811.99,
+      "industry": "消费"
+    },
+    {
+      "symbol": "S024",
+      "qty": 4871,
+      "cost": 46.44,
+      "market_value": 231166.54,
+      "industry": "医药"
+    },
+    {
+      "symbol": "S027",
+      "qty": 442,
+      "cost": 28.12,
+      "market_value": 15034.07,
+      "industry": "半导体"
+    },
+    {
+      "symbol": "S030",
+      "qty": 426,
+      "cost": 72.42,
+      "market_value": 28815.7,
+      "industry": "地产"
+    },
+    {
+      "symbol": "S033",
+      "qty": 2144,
+      "cost": 55.02,
+      "market_value": 116956.83,
+      "industry": "传媒"
+    },
+    {
+      "symbol": "S036",
+      "qty": 4686,
+      "cost": 71.31,
+      "market_value": 338352.67,
+      "industry": "化工"
+    },
+    {
+      "symbol": "S039",
+      "qty": 1366,
+      "cost": 74.43,
+      "market_value": 96048.44,
+      "industry": "军工"
+    },
+    {
+      "symbol": "S002",
+      "qty": 1431,
+      "cost": 78.22,
+      "market_value": 131443.68,
+      "industry": "家电"
+    },
+    {
+      "symbol": "S005",
+      "qty": 3477,
+      "cost": 6.86,
+      "market_value": 27301.87,
+      "industry": "银行"
+    },
+    {
+      "symbol": "S008",
+      "qty": 2821,
+      "cost": 63.68,
+      "market_value": 182279.36,
+      "industry": "新能源"
+    },
+    {
+      "symbol": "S011",
+      "qty": 2132,
+      "cost": 25.01,
+      "market_value": 62116.66,
+      "industry": "消费"
+    },
+    {
+      "symbol": "S014",
+      "qty": 985,
+      "cost": 33.69,
+      "market_value": 28720.98,
+      "industry": "医药"
+    },
+    {
+      "symbol": "S017",
+      "qty": 3955,
+      "cost": 21.68,
+      "market_value": 100889.83,
+      "industry": "半导体"
+    },
+    {
+      "symbol": "S020",
+      "qty": 3870,
+      "cost": 31.22,
+      "market_value": 142353.53,
+      "industry": "地产"
+    }
+  ],
+  "total_market_value": 1929227.08,
+  "top_industry": "化工"
+}

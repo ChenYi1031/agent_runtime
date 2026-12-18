@@ -1,0 +1,101 @@
+[
+  {
+    "risk_level": "conservative",
+    "score": 20,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度"
+    ]
+  },
+  {
+    "risk_level": "conservative",
+    "score": 25,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度",
+      "流动性"
+    ]
+  },
+  {
+    "risk_level": "conservative",
+    "score": 30,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度",
+      "流动性",
+      "杠杆"
+    ]
+  },
+  {
+    "risk_level": "balanced",
+    "score": 50,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度"
+    ]
+  },
+  {
+    "risk_level": "balanced",
+    "score": 55,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度",
+      "流动性"
+    ]
+  },
+  {
+    "risk_level": "balanced",
+    "score": 60,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度",
+      "流动性",
+      "杠杆"
+    ]
+  },
+  {
+    "risk_level": "aggressive",
+    "score": 80,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度"
+    ]
+  },
+  {
+    "risk_level": "aggressive",
+    "score": 85,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度",
+      "流动性"
+    ]
+  },
+  {
+    "risk_level": "aggressive",
+    "score": 90,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度",
+      "流动性",
+      "杠杆"
+    ]
+  },
+  {
+    "risk_level": "aggressive",
+    "score": 95,
+    "factors": [
+      "波动率",
+      "回撤",
+      "集中度"
+    ]
+  }
+]

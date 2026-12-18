@@ -1,0 +1,46 @@
+# 踩坑归档（Lessons Learned）
+
+> 每完成一个阶段，把开发中踩过的坑、根因与修复方式记录在这里，避免重复踩坑。
+
+## Phase 0（2026-12-18）
+
+### 1. required_gates 前缀匹配写错
+- **现象**：`zhang_review_v1` 校验永远报 "approval gate s6b missing from required_gates"。
+- **根因**：`{g + ":" for g in gates}` 生成的是 `"s6b:approval:"`，而不是 `"s6b:"`；`in` 判断永远 False。
+- **修复**：比较 `gate.split(":")[0]`，用集合 `gate_step_ids` 判断 step 是否被 gate 引用。
+- **教训**：集合推导里做字符串拼接再 `in` 判断，不如先把两边都归一化到同一粒度再比较。
+
+### 2. FastAPI 请求体被当成 query 参数（422 Field required）
+- **现象**：`POST /tasks` 返回 422，`loc: ["query", "body"]`。
+- **根因**：`tasks.py` 使用了 `TaskCreate` 但**没有 import**；配合 `from __future__ import annotations`，
+  FastAPI 无法解析注解，把它降级为 query 参数。
+- **修复**：补上 `from runtime.api.schemas import TaskCreate`。
+- **教训**：`from __future__ import annotations` + 拼写/漏 import 的注解，错误会延迟到运行时以非常隐晦的方式爆发。FastAPI 路由签名要靠 IDE 未定义名检查兜底。
+
+### 3. 工具网关分发表漏注册系统写工具
+- **现象**：s8（memory_write 步骤）报 `TOOL_FAILED`。
+- **根因**：`audit.write` / `memory.write` 的实现走特殊分派（需要 ctx），但代码先查通用表 `_IMPLS`，查不到就直接抛错，特殊分支永远走不到。
+- **修复**：分派前先判断系统写工具，再用两张表（`_IMPLS` / `_SYSTEM_IMPLS`）。
+- **教训**：**先分派、后查表**；通用查找的 "not found 即报错" 要放在类型特判之后。
+
+### 4. 系统内部写步骤的 ACL 角色用错
+- **现象**：intern 跑 deny_probe 场景，s2（写工具）正确 FORBIDDEN_TOOL，但 s3（audit.write 系统写）也被拒。
+- **根因**：executor 用发起用户的角色（intern）评估所有步骤的 ACL；但按 PRD，`system_internal` 写是系统 Worker 的行为（PRD 2: system 角色"执行 step、调用工具网关"），不应以用户角色评估。
+- **修复**：`memory_write` 类型步骤固定用 system 角色过 ACL，审计记录仍挂原发起人。
+- **教训**：**"谁执行"和"谁发起"是两个身份**。工具网关的角色评估要区分执行身份（system Worker）与业务身份（发起用户）。
+
+### 5. 终态 CAS 与 error_code 两次提交的可观测竞态
+- **现象**：测试轮询到任务 `FAILED` 后读 `error_code` 偶尔为 None。
+- **根因**：executor 先 CAS `RUNNING→FAILED` 提交，再单独 commit 写 `error_code`；观测方在两次提交之间读到 FAILED 但没有 error_code。
+- **修复**：先写 `error_code`（任务仍 RUNNING），再 CAS 终态——保证"看到 FAILED 时 error_code 必然已提交"。
+- **教训**：**先写字段、后转终态**。凡是被外部轮询的状态机，终态转移前必须保证终态伴随的元数据已落库。
+
+### 6. AI 辅助写代码时的文件损坏（开发流程坑）
+- **现象**：多个文件的 Write/Bash 写入出现语法错乱（残缺 import、乱码表达式），且当时不易察觉。
+- **修复/预防**：所有生成代码**每段写入后立即 `ast.parse` 校验语法**；修复坏行用脚本化精确替换而非重写整文件；seed 数据与场景模板用独立校验脚本（`validate_seed.py`）兜底。
+- **教训**：对生成代码建立"写完即校验"的闭环，语法错误不过夜。
+
+### 7. pytest 临时库与 startup 事件
+- **现象**：ad-hoc 脚本直接 `TestClient(app)` 报 `no such table: user`。
+- **根因**：不进 context manager 的 `TestClient` 不会触发 FastAPI startup 事件，`run_bootstrap` 没跑。
+- **教训**：初始化逻辑不要只挂在 startup 钩子上；测试/脚本路径提供显式 `run_bootstrap()` 入口（现在 pytest conftest 显式调用）。

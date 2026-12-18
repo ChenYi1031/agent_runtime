@@ -1,0 +1,52 @@
+[
+  {
+    "rule_id": "R01",
+    "condition": "suggestion.ratio > 0.20",
+    "action": "reject"
+  },
+  {
+    "rule_id": "R02",
+    "condition": "risk_level == 'conservative' and suggestion.action == 'increase'",
+    "action": "reject"
+  },
+  {
+    "rule_id": "R03",
+    "condition": "risk_level == 'aggressive' and suggestion.action == 'reduce' and suggestion.ratio < 0.02",
+    "action": "warn"
+  },
+  {
+    "rule_id": "R04",
+    "condition": "suggestion.symbol in customer.excluded_symbols",
+    "action": "reject"
+  },
+  {
+    "rule_id": "R05",
+    "condition": "suggestion.industry == '地产' and market_flag == 'restricted'",
+    "action": "reject"
+  },
+  {
+    "rule_id": "R06",
+    "condition": "len(suggestions) > 5",
+    "action": "warn"
+  },
+  {
+    "rule_id": "R07",
+    "condition": "suggestion.ratio < 0",
+    "action": "reject"
+  },
+  {
+    "rule_id": "R08",
+    "condition": "customer.status != 'active'",
+    "action": "warn"
+  },
+  {
+    "rule_id": "R09",
+    "condition": "suggestion.reason contains 'guarantee'",
+    "action": "reject"
+  },
+  {
+    "rule_id": "R10",
+    "condition": "default",
+    "action": "pass"
+  }
+]

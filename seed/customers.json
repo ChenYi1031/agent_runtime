@@ -1,0 +1,12 @@
+[
+  {"customer_id": "c_zhang", "tenant_id": "t1", "name": "张*", "risk_preference": "balanced", "status": "active"},
+  {"customer_id": "c_01", "tenant_id": "t1", "name": "李*", "risk_preference": "conservative", "status": "active"},
+  {"customer_id": "c_02", "tenant_id": "t1", "name": "王*", "risk_preference": "aggressive", "status": "active"},
+  {"customer_id": "c_03", "tenant_id": "t1", "name": "刘*", "risk_preference": "balanced", "status": "active"},
+  {"customer_id": "c_04", "tenant_id": "t1", "name": "陈*", "risk_preference": "conservative", "status": "active"},
+  {"customer_id": "c_05", "tenant_id": "t1", "name": "杨*", "risk_preference": "balanced", "status": "dormant"},
+  {"customer_id": "c_06", "tenant_id": "t1", "name": "赵*", "risk_preference": "aggressive", "status": "active"},
+  {"customer_id": "c_07", "tenant_id": "t2", "name": "周*", "risk_preference": "balanced", "status": "active"},
+  {"customer_id": "c_08", "tenant_id": "t2", "name": "吴*", "risk_preference": "conservative", "status": "active"},
+  {"customer_id": "c_09", "tenant_id": "t2", "name": "郑*", "risk_preference": "balanced", "status": "active"}
+]

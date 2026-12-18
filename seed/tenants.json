@@ -1,0 +1,5 @@
+[
+  {"tenant_id": "t1", "name": "财富管理主测试租户", "config": {"external_write": {"enabled": false}}},
+  {"tenant_id": "t2", "name": "跨租户隔离测试租户", "config": {"external_write": {"enabled": false}}},
+  {"tenant_id": "t3", "name": "写白名单模拟租户", "config": {"external_write": {"enabled": false}}}
+]

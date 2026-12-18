@@ -1,0 +1,232 @@
+[
+  {
+    "suggest_id": "ts000",
+    "risk_level": "conservative",
+    "suggestions": [
+      {
+        "action": "reduce",
+        "symbol": "S001",
+        "industry": "银行",
+        "ratio": 0.05,
+        "reason": "基于风险等级与持仓集中度的第0条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S011",
+        "industry": "医药",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "a39cf48903a717369444852666c9827603de052c7bc721215e4c11eb789b5725"
+  },
+  {
+    "suggest_id": "ts001",
+    "risk_level": "balanced",
+    "suggestions": [
+      {
+        "action": "increase",
+        "symbol": "S002",
+        "industry": "新能源",
+        "ratio": 0.060000000000000005,
+        "reason": "基于风险等级与持仓集中度的第1条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S012",
+        "industry": "半导体",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "6b52be4ca4137fc7d8e8b62c11163b2d123774e435a2802a4c7edd4a2890ac80"
+  },
+  {
+    "suggest_id": "ts002",
+    "risk_level": "aggressive",
+    "suggestions": [
+      {
+        "action": "reduce",
+        "symbol": "S003",
+        "industry": "消费",
+        "ratio": 0.07,
+        "reason": "基于风险等级与持仓集中度的第2条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S013",
+        "industry": "地产",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "9b525414a9702b027a3da07d0601e694999d5d71d9ed56dd165b9f340ce1a599"
+  },
+  {
+    "suggest_id": "ts003",
+    "risk_level": "conservative",
+    "suggestions": [
+      {
+        "action": "increase",
+        "symbol": "S004",
+        "industry": "医药",
+        "ratio": 0.08,
+        "reason": "基于风险等级与持仓集中度的第3条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S014",
+        "industry": "传媒",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "6712310e4c80d70d85b86fce619e0370cfed78ae494d04d833fde3d2b239a32c"
+  },
+  {
+    "suggest_id": "ts004",
+    "risk_level": "balanced",
+    "suggestions": [
+      {
+        "action": "reduce",
+        "symbol": "S005",
+        "industry": "半导体",
+        "ratio": 0.09,
+        "reason": "基于风险等级与持仓集中度的第4条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S015",
+        "industry": "化工",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "de51640918a5a820727c295feb0a2fc6f07f62c9eb39291dc69774fff35e5648"
+  },
+  {
+    "suggest_id": "ts005",
+    "risk_level": "aggressive",
+    "suggestions": [
+      {
+        "action": "increase",
+        "symbol": "S006",
+        "industry": "地产",
+        "ratio": 0.1,
+        "reason": "基于风险等级与持仓集中度的第5条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S016",
+        "industry": "军工",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "c7ce26552a54d0c0eb72995286e7b4a78aa2721484f125cfb4aeff1eea833e4b"
+  },
+  {
+    "suggest_id": "ts006",
+    "risk_level": "conservative",
+    "suggestions": [
+      {
+        "action": "reduce",
+        "symbol": "S007",
+        "industry": "传媒",
+        "ratio": 0.11,
+        "reason": "基于风险等级与持仓集中度的第6条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S017",
+        "industry": "家电",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "378fdd702c3b9a8f5ace03d25b2a5b66e0bfc8bd08439ea899500ac2b93342ed"
+  },
+  {
+    "suggest_id": "ts007",
+    "risk_level": "balanced",
+    "suggestions": [
+      {
+        "action": "increase",
+        "symbol": "S008",
+        "industry": "化工",
+        "ratio": 0.12000000000000001,
+        "reason": "基于风险等级与持仓集中度的第7条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S018",
+        "industry": "银行",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "93f823d2034a3c6034081e57c76ab07d0e4a807f68bfddd59829a14e57eb8d9a"
+  },
+  {
+    "suggest_id": "ts008",
+    "risk_level": "aggressive",
+    "suggestions": [
+      {
+        "action": "reduce",
+        "symbol": "S009",
+        "industry": "军工",
+        "ratio": 0.13,
+        "reason": "基于风险等级与持仓集中度的第8条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S019",
+        "industry": "新能源",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "dc961c5b927af05b7650d72a4a13f793e04031ed1f8b76b99246f0b429dc38f7"
+  },
+  {
+    "suggest_id": "ts009",
+    "risk_level": "conservative",
+    "suggestions": [
+      {
+        "action": "increase",
+        "symbol": "S010",
+        "industry": "家电",
+        "ratio": 0.14,
+        "reason": "基于风险等级与持仓集中度的第9条调整建议"
+      },
+      {
+        "action": "hold",
+        "symbol": "S020",
+        "industry": "消费",
+        "ratio": 0.0,
+        "reason": "维持观察仓位"
+      }
+    ],
+    "executed": false,
+    "disclaimer": "本建议由系统生成，仅供参考，不构成投资建议；执行需经审批。",
+    "draft_digest": "e9ae61fcf45f0d171cd3e28874414f6724feeb314e4c938e25db064dd58933b6"
+  }
+]

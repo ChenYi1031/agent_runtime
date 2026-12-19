@@ -3,6 +3,93 @@ import { Alert, Button, Card, Input, Space, Spin, Table, Tag, Typography } from 
 import { MessageOutlined, PlusOutlined, SendOutlined } from "@ant-design/icons";
 import { api, type ChatMessage, type PlanStep } from "../api";
 
+const TASK_STATUS_COLOR: Record<string, string> = {
+  SUCCEEDED: "green", PARTIAL_SUCCEEDED: "orange", FAILED: "red",
+  WAITING_APPROVAL: "gold", RUNNING: "blue", PENDING: "default", CANCELLED: "default",
+};
+
+/** 任务结果卡片：对话内直接展示生成内容，链路入口放折叠区底部。 */
+function TaskResultCard({ runId }: { runId: string }) {
+  const [status, setStatus] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [content, setContent] = useState<string>("");
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const task = await api.getTask(runId);
+        if (!alive) return;
+        setStatus(task.status);
+        setErrorCode(task.error_code);
+        const steps = (await api.getSteps(runId)).steps;
+        // 取最后一个成功 llm_generate 步骤的长文本字段作为生成内容
+        for (const s of [...steps].reverse()) {
+          if (s.status === "SUCCEEDED" && s.type === "llm_generate" && s.output) {
+            const texts = Object.entries(s.output)
+              .filter(([k, v]) => k !== "echo" && k !== "result" && typeof v === "string" && v.length > 60)
+              .sort((a, b) => (b[1] as string).length - (a[1] as string).length);
+            if (texts.length) { setContent(texts[0][1] as string); break; }
+          }
+        }
+      } catch { /* 轮询会重试 */ }
+      finally { if (alive) setLoading(false); }
+    };
+    load();
+    const timer = setInterval(() => {
+      api.getTask(runId).then((t) => {
+        if (!alive) return;
+        setStatus(t.status);
+        if (["SUCCEEDED", "PARTIAL_SUCCEEDED", "FAILED", "CANCELLED", "WAITING_APPROVAL"].includes(t.status)) {
+          clearInterval(timer);
+          setLoading(false);
+          api.getSteps(runId).then((r) => {
+            if (!alive) return;
+            for (const s of [...r.steps].reverse()) {
+              if (s.status === "SUCCEEDED" && s.type === "llm_generate" && s.output) {
+                const texts = Object.entries(s.output)
+                  .filter(([k, v]) => k !== "echo" && k !== "result" && typeof v === "string" && v.length > 60)
+                  .sort((a, b) => (b[1] as string).length - (a[1] as string).length);
+                if (texts.length) { setContent(texts[0][1] as string); break; }
+              }
+            }
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+    }, 2000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [runId]);
+
+  if (loading && status === null) return <Spin size="small" style={{ marginTop: 6 }} />;
+  return (
+    <Card size="small" style={{ marginTop: 8, background: "#fafafa" }}
+      title={<Space>
+        <Tag color={TASK_STATUS_COLOR[status ?? ""]}>{status ?? "..."}</Tag>
+        {errorCode && <Tag color="red">{errorCode}</Tag>}
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>任务结果</Typography.Text>
+      </Space>}
+      extra={<Button size="small" type="link" onClick={() => setOpen(!open)}>
+        {open ? "收起详情" : "查看详情"}</Button>}>
+      {!open && content && (
+        <Typography.Paragraph style={{ marginBottom: 0, fontSize: 13, whiteSpace: "pre-wrap" }}
+          ellipsis={{ rows: 6, expandable: false }}>
+          {content}
+        </Typography.Paragraph>
+      )}
+      {open && (
+        <>
+          {content
+            ? <Typography.Paragraph style={{ fontSize: 13, whiteSpace: "pre-wrap" }}>{content}</Typography.Paragraph>
+            : <Typography.Text type="secondary" style={{ fontSize: 12 }}>（无可展示的生成内容，请进链路查看步骤明细）</Typography.Text>}
+          <div><a href={`/tasks/${runId}`}>打开完整链路视图 →</a></div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 const STEP_TYPE_COLOR: Record<string, string> = {
   tool_call: "blue", llm_generate: "geekblue", approval_gate: "orange",
   validate: "cyan", memory_read: "green", memory_write: "green",
@@ -143,6 +230,7 @@ export default function ChatPlanner() {
                   {m.run_id && <a href={`/tasks/${m.run_id}`}>查看链路 {m.run_id}</a>}
                 </div>
               )}
+              {m.run_id && m.role === "assistant" && <TaskResultCard runId={m.run_id} />}
               {planSteps(m).length > 0 && (
                 <Table size="small" style={{ marginTop: 8 }} rowKey="step_id"
                   pagination={false}

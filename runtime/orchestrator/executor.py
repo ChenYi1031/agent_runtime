@@ -143,6 +143,9 @@ def _thread_entry(run_id: str) -> None:
 def run_task(run_id: str) -> None:
     global MOCK_CRASH_AT_STEP
     session = SessionLocal()
+    # finally 会引用心跳句柄：必须在 try 之前初始化，否则早期 return 走 finally 时 UnboundLocalError
+    heartbeat_stop = threading.Event()
+    token_box = {"v": 0}
     try:
         task = session.get(Task, run_id)
         if task is None:
@@ -176,8 +179,8 @@ def run_task(run_id: str) -> None:
         if lease is None:
             return  # 另一个存活 Worker 持有租约
         fencing_token = lease["fencing_token"]
-        token_box = {"v": fencing_token}
-        heartbeat_stop = threading.Event()
+        token_box["v"] = fencing_token
+        # heartbeat_stop 已在 try 前初始化（finally 引用它）
 
         def _heartbeat() -> None:
             """FR-06 心跳续期（PRD 7: 心跳 10s）：LLM 长调用期间保住租约。"""
@@ -598,21 +601,26 @@ def _approval_gate(session: Session, task: Task, step: dict, params: dict) -> di
                 .filter(TaskStep.run_id == task.id, TaskStep.status == "SUCCEEDED")
                 .all()
             )
-        for cand in candidates:
+        for cand in sorted(candidates, key=lambda c: c.id):
             out = cand.output or {}
             if out.get("suggestions") or out.get("draft_digest"):
                 return cand
-        # 上游没有草稿时扩大到全部成功步骤（如上游只有校验类步骤）
+        # 上游没有草稿时扩大到全部成功步骤（按执行顺序，取最近一个含草稿的；
+        # 排除审批 gate 自身——gate 输出里的 draft_digest 是审批引用不是新草稿）
         all_done = (
             session.query(TaskStep)
             .filter(TaskStep.run_id == task.id, TaskStep.status == "SUCCEEDED")
+            .order_by(TaskStep.id)
             .all()
         )
+        found: TaskStep | None = None
         for cand in all_done:
+            if cand.type == "approval_gate":
+                continue
             out = cand.output or {}
             if out.get("suggestions") or out.get("draft_digest"):
-                return cand
-        return None
+                found = cand  # 不 break：取最近（后执行的）草稿
+        return found
 
     draft_row = _find_draft_source()
     s6a_output = (draft_row.output if draft_row else None) or {}

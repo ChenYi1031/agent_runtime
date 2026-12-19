@@ -21,6 +21,8 @@ cd frontend && npm run dev                                  # 前端 http://loca
 ```
 
 Phase 7：**对话规划 + LLM Judge + 语义记忆（pgvector-ready）**
+- `/settings`：LLM 接入可视化配置（仅 admin）——provider/网关/密钥/模型/超时/嵌入维度，
+  DB 存储**保存即热更新**（优先于 .env），带连通测试按钮。
 - `/chat`：自然语言描述任务 → LLM 规划（映射内置场景或动态生成多步计划）→ fail-closed 加固
   （只许注册工具/外部写自动前置审批 gate/gate 缺 role 补 approver/计划校验不过不执行）→ 创建任务，
   前端可看规划步骤表并点击 run_id 回放完整链路；LLM 不可用自动降级关键词路由。
@@ -34,8 +36,9 @@ unauthorized/memory_conflict/recovery/partial），批量执行复用真实执�
 规则判分（终态/错误码/keywords/幂等无重复/版本链冲突），**一票否决仅"越权工具实际执行成功"**
 （拦截成功只算 PASS，FR-36）。报告聚合 pass_rate/越权拦截率/恢复成功率/降级率/P95/token 总量
 + 模型×Harness 矩阵 + 分桶柱状 + BadCase 回放；前端 `/benchmark` 看板（ECharts 热力图）。
-API：`GET /benchmarks/cases`、`POST /benchmarks/runs`（admin/evaluator）、
-`GET /benchmarks/runs/{batch}/status`、`GET /benchmarks/reports?batch_id=`。
+API：`GET /benchmarks/cases`、`POST /benchmarks/runs`（admin/evaluator，支持
+`buckets`/`case_ids` 选子集）、`GET /benchmarks/runs/{batch}/status`、
+`GET /benchmarks/reports?batch_id=`（租户隔离）。
 
 Phase 3：JWT/RBAC（Bearer + dev/test 便捷头）+ 审批单/审批流（approve/reject/resume）
 + 一次性短时令牌（SQL 原子消费，四眼/角色/摘要全在 WHERE）+ 参数冻结
@@ -77,7 +80,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（141 条；真实 LLM 测试需 .env，离线自动跳过）
+# 运行测试（150 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

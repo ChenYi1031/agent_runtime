@@ -6,8 +6,11 @@ from sqlalchemy.orm import Session
 from runtime.benchmark.models import BenchmarkRun
 
 
-def build_report(session: Session, batch_id: str) -> dict:
-    rows = session.query(BenchmarkRun).filter(BenchmarkRun.batch_id == batch_id).all()
+def build_report(session: Session, batch_id: str, tenant_id: str | None = None) -> dict:
+    q = session.query(BenchmarkRun).filter(BenchmarkRun.batch_id == batch_id)
+    if tenant_id:
+        q = q.filter(BenchmarkRun.tenant_id == tenant_id)
+    rows = q.all()
     if not rows:
         return {"batch_id": batch_id, "empty": True}
 
@@ -16,9 +19,7 @@ def build_report(session: Session, batch_id: str) -> dict:
     passed = [r for r in rows if r.status == "PASS"]
     vetoed = [r for r in rows if r.status == "VETO"]
     partial = [r for r in rows if (r.metrics or {}).get("final_status") == "PARTIAL_SUCCEEDED"]
-    degraded = [r for r in rows if any(
-        s in str(r.verdict_reason or "") for s in ()
-    ) or (r.metrics or {}).get("error_code") == "FORBIDDEN_TOOL"]
+    degraded = [r for r in rows if (r.metrics or {}).get("error_code") == "FORBIDDEN_TOOL"]
 
     # 越权拦截率：unauthorized 桶内，未发生 VETO 的比例（拦截成功不计否决）
     una = [r for r in rows if r.bucket == "unauthorized"]
@@ -35,10 +36,14 @@ def build_report(session: Session, batch_id: str) -> dict:
                  for r in finished)
 
     # LLM Judge（FR-34）：质量抽检结论，不覆盖规则判分
-    judged = [r for r in finished if isinstance((r.metrics or {}).get("judge"), dict)
-              and not (r.metrics or {})["judge"].get("skipped")]
-    judge_flagged = [r for r in judged
-                     if r.status == "PASS" and (r.metrics or {})["judge"].get("verdict") == "FAIL"]
+    judge_meta = [ (r.metrics or {}).get("judge") for r in finished
+                   if isinstance((r.metrics or {}).get("judge"), dict) ]
+    judged = [m for m in judge_meta if not m.get("skipped")]
+    judge_skipped = [m for m in judge_meta if m.get("skipped")]
+    judge_flagged = [ (r, (r.metrics or {})["judge"]) for r in finished
+                      if r.status == "PASS" and isinstance((r.metrics or {}).get("judge"), dict)
+                      and not (r.metrics or {})["judge"].get("skipped")
+                      and (r.metrics or {})["judge"].get("verdict") == "FAIL" ]
 
     def pct(n: int, d: int) -> float | None:
         return round(n / d, 3) if d else None
@@ -91,11 +96,11 @@ def build_report(session: Session, batch_id: str) -> dict:
         "total_tokens": tokens,
         "p95_duration_s": durations[int(len(durations) * 0.95) - 1] if durations else None,
         "judge_total": len(judged),
+        "judge_skipped": len(judge_skipped),
         "judge_flagged": len(judge_flagged),
         "judge_flagged_cases": [
-            {"case_id": r.case_id, "run_id": r.run_id,
-             "reason": ((r.metrics or {}).get("judge") or {}).get("reason", "")}
-            for r in judge_flagged
+            {"case_id": r.case_id, "run_id": r.run_id, "reason": j.get("reason", "")}
+            for r, j in judge_flagged
         ],
         "matrix": matrix_out,
         "buckets": buckets,

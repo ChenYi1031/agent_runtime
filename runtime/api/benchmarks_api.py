@@ -44,6 +44,8 @@ class BatchCreate(BaseModel):
     judge_version: str | None = None  # 设置后规则判分之上追加 LLM Judge（FR-34）
     kb_version: str | None = None
     provider: str = "mock"  # mock | real（覆盖 LLM provider，mock 提速）
+    buckets: list[str] | None = None  # 按分桶筛选（None = 全部）
+    case_ids: list[str] | None = None  # 指定 case（与 buckets 可叠加）
 
 
 @router.post("/runs")
@@ -57,7 +59,10 @@ def create_run(body: BatchCreate, identity: Identity = Depends(get_identity),
                                               model_version=body.model_version,
                                               harness_version=body.harness_version,
                                               judge_version=body.judge_version,
-                                              kb_version=body.kb_version)
+                                              kb_version=body.kb_version,
+                                              buckets=body.buckets,
+                                              case_ids=body.case_ids,
+                                              tenant_id=identity.tenant_id)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     threading.Thread(target=_run_with_judge,
@@ -68,22 +73,60 @@ def create_run(body: BatchCreate, identity: Identity = Depends(get_identity),
 
 def _run_with_judge(batch_id: str, case_version: str, provider: str,
                     judge_version: str | None) -> None:
-    runner_mod.run_batch(batch_id, case_version, provider=provider)
+    """批次线程总兜底：任何异常把未完成行标 ERROR，看板不悬挂；judge 在 provider 覆盖窗口内跑。"""
+    import logging
+
+    import runtime.config as cfg
+
+    log = logging.getLogger("benchmark")
+    try:
+        runner_mod.run_batch(batch_id, case_version, provider=provider)
+    except Exception:  # noqa: BLE001
+        log.exception("run_batch failed for %s", batch_id)
+        _mark_remaining_error(batch_id, "run_batch crashed")
+        return
     if judge_version:
+        # run_batch 的 finally 已恢复原 provider；judge 需要真实 LLM 时重新进入覆盖窗口
+        swapped = provider == "real" and cfg.LLM_PROVIDER != "real"
+        original = cfg.LLM_PROVIDER
         try:
-            from runtime.benchmark.judge import run_judge_for_batch
+            if swapped:
+                cfg.LLM_PROVIDER = "real"
+            try:
+                from runtime.benchmark.judge import run_judge_for_batch
 
-            run_judge_for_batch(batch_id, case_version)
-        except Exception:  # noqa: BLE001
-            import logging
+                run_judge_for_batch(batch_id, case_version)
+            except Exception:  # noqa: BLE001
+                log.exception("judge failed for %s", batch_id)
+        finally:
+            if swapped:
+                cfg.LLM_PROVIDER = original
 
-            logging.getLogger("benchmark.judge").exception("judge failed for %s", batch_id)
+
+def _mark_remaining_error(batch_id: str, reason: str) -> None:
+    from runtime.db import SessionLocal
+    from runtime.benchmark.models import BenchmarkRun
+
+    with SessionLocal() as session:
+        rows = (
+            session.query(BenchmarkRun)
+            .filter(BenchmarkRun.batch_id == batch_id,
+                    BenchmarkRun.status.in_(("PENDING", "RUNNING")))
+            .all()
+        )
+        for row in rows:
+            row.status = "ERROR"
+            row.verdict_reason = reason[:500]
+        session.commit()
 
 
 @router.get("/runs/{batch_id}/status")
 def batch_status(batch_id: str, identity: Identity = Depends(get_identity),
                  db: Session = Depends(get_db)):
-    rows = db.query(BenchmarkRun).filter(BenchmarkRun.batch_id == batch_id).all()
+    rows = (db.query(BenchmarkRun)
+            .filter(BenchmarkRun.batch_id == batch_id,
+                    BenchmarkRun.tenant_id == identity.tenant_id)
+            .all())
     if not rows:
         raise HTTPException(404, "BATCH_NOT_FOUND")
     return {
@@ -101,7 +144,7 @@ def batch_status(batch_id: str, identity: Identity = Depends(get_identity),
 @router.get("/reports")
 def get_report(batch_id: str, identity: Identity = Depends(get_identity),
                db: Session = Depends(get_db)):
-    return report_mod.build_report(db, batch_id)
+    return report_mod.build_report(db, batch_id, tenant_id=identity.tenant_id)
 
 
 def _count(rows, key):

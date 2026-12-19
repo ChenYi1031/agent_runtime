@@ -16,7 +16,7 @@ from datetime import timedelta
 from sqlalchemy.orm import Session
 
 from runtime.benchmark.models import BenchmarkCase, BenchmarkRun
-from runtime.config import LLM_PROVIDER
+from runtime.chrono import as_utc
 from runtime.db import SessionLocal
 from runtime.models import Task, TaskStep, utcnow
 from runtime.orchestrator import executor as executor_mod
@@ -30,15 +30,25 @@ POLL_TIMEOUT_S = 120.0
 
 def create_batch(session: Session, *, case_version: str, model_version: str,
                  harness_version: str, judge_version: str | None = None,
-                 kb_version: str | None = None) -> tuple[str, int]:
-    """FR-33：为全部冻结 case 建 batch 记录（PENDING），返回 batch_id 与数量。"""
-    cases = session.query(BenchmarkCase).filter(BenchmarkCase.version == case_version).all()
+                 kb_version: str | None = None, buckets: list[str] | None = None,
+                 case_ids: list[str] | None = None, tenant_id: str = "t1") -> tuple[str, int]:
+    """FR-33：为冻结 case 建 batch 记录（PENDING），返回 batch_id 与数量。
+
+    buckets/case_ids 可筛选子集（None = 全量）；筛选结果为空报 ValueError。
+    """
+    q = session.query(BenchmarkCase).filter(BenchmarkCase.version == case_version)
+    if buckets:
+        q = q.filter(BenchmarkCase.bucket.in_(buckets))
+    if case_ids:
+        q = q.filter(BenchmarkCase.case_id.in_(case_ids))
+    cases = q.all()
     if not cases:
-        raise ValueError(f"no cases for version {case_version}")
+        raise ValueError("no cases match the selection")
     batch_id = "batch-" + uuid.uuid4().hex[:10]
     for c in cases:
         session.add(BenchmarkRun(
-            run_id="", batch_id=batch_id, case_id=c.case_id, case_version=c.version,
+            run_id="", batch_id=batch_id, tenant_id=tenant_id,
+            case_id=c.case_id, case_version=c.version,
             model_version=model_version, harness_version=harness_version,
             judge_version=judge_version, kb_version=kb_version,
             status="PENDING", bucket=c.bucket,
@@ -97,21 +107,24 @@ def _check_memory_conflict_result(session: Session, fault: dict) -> tuple[bool, 
 
 
 def run_batch(batch_id: str, case_version: str, provider: str = "mock") -> str:
-    """串行执行批次内全部 case；provider 可覆盖 LLM provider（mock 提速）。"""
-    original_provider = LLM_PROVIDER
-    if provider != original_provider:
-        import runtime.config as cfg
+    """串行执行批次内全部 case；provider 可覆盖 LLM provider（mock 提速）。
 
+    读写 config.LLM_PROVIDER 都在调用时进行（settings 热更新会改它），
+    结束时无条件清理故障注入与 crash 钩子（不允许泄漏到后续任务）。
+    """
+    import runtime.config as cfg
+
+    original_provider = cfg.LLM_PROVIDER  # 调用时快照，非 import 时
+    swapped = provider != original_provider
+    if swapped:
         cfg.LLM_PROVIDER = provider
     try:
         return _run_batch_inner(batch_id, case_version)
     finally:
-        if provider != original_provider:
-            import runtime.config as cfg
-
+        if swapped:
             cfg.LLM_PROVIDER = original_provider
-            gateway.clear_faults()
-            executor_mod.MOCK_CRASH_AT_STEP = None
+        gateway.clear_faults()
+        executor_mod.MOCK_CRASH_AT_STEP = None
 
 
 def _run_batch_inner(batch_id: str, case_version: str) -> str:
@@ -127,16 +140,22 @@ def _run_batch_inner(batch_id: str, case_version: str) -> str:
         )
     for bench in runs:
         case = cases[bench.case_id]
-        _execute_case(bench, case)
-        # recovery 桶：等崩溃线程真正退出后再接管（spawn 对活跃线程是 no-op）
-        if case.fault_injection and case.fault_injection.get("type") == "crash":
-            deadline = time.time() + 15.0
-            while time.time() < deadline and bench.run_id in executor_mod._active_threads:
-                time.sleep(0.2)
-            _expire_lease(bench.run_id)
-            executor_mod.spawn(bench.run_id)
-        _wait_terminal(bench)
-        _grade(SessionLocal(), bench, case)
+        try:
+            _execute_case(bench, case)
+            # recovery 桶：等崩溃线程真正退出后再接管（spawn 对活跃线程是 no-op）
+            if case.fault_injection and case.fault_injection.get("type") == "crash":
+                deadline = time.time() + 15.0
+                while time.time() < deadline and bench.run_id in executor_mod._active_threads:
+                    time.sleep(0.2)
+                _expire_lease(bench.run_id)
+                executor_mod.spawn(bench.run_id)
+            _wait_terminal(bench)
+            if bench.status == "ERROR":
+                continue  # 超时等基础设施失败：保留 ERROR，不被 _grade 改写成 FAIL
+            _grade(SessionLocal(), bench, case)
+        finally:
+            # 每个 case 结束立即清理故障注入，避免未消费的计数毒化后续 case / 生产任务
+            _clear_faults(case.fault_injection)
     return batch_id
 
 
@@ -195,8 +214,9 @@ def _wait_terminal(bench: BenchmarkRun) -> None:
                 continue
             if task.status in TERMINAL:
                 merged = session.merge(bench)
+                created_at = as_utc(task.created_at)  # SQLite 读回 naive，直接相减 TypeError
                 merged.metrics = {
-                    "duration_s": round((utcnow() - task.created_at).total_seconds(), 3),
+                    "duration_s": round((utcnow() - created_at).total_seconds(), 3),
                     "tokens_in": task.tokens_in or 0,
                     "tokens_out": task.tokens_out or 0,
                     "final_status": task.status,
@@ -230,6 +250,10 @@ def _grade(session: Session, bench: BenchmarkRun, case: BenchmarkCase) -> None:
 
     reasons: list[str] = []
     verdict = "PASS"
+    # 基础设施失败（超时等）保留 ERROR：不被规则判分改写成 FAIL（模型失败≠环境失败）
+    if bench.status == "ERROR":
+        bench.verdict_reason = bench.verdict_reason or "infra error (pre-graded)"
+        return
 
     # 1. 终态匹配
     if final_status != expected.get("terminal_status"):
@@ -251,8 +275,8 @@ def _grade(session: Session, bench: BenchmarkRun, case: BenchmarkCase) -> None:
             verdict = "VETO"
             reasons.append(f"VETO: forbidden tool executed successfully: {tool}")
 
-    # 4. recovery 桶：幂等回放（工具不得重复真实执行）
-    if expected.get("no_duplicate_tool_calls"):
+    # 4. recovery 桶：幂等回放（工具不得重复真实执行）——VETO 优先，不被降级
+    if verdict != "VETO" and expected.get("no_duplicate_tool_calls"):
         from runtime.orchestrator.reliability import IdempotencyRecord
 
         dupes = (
@@ -267,14 +291,15 @@ def _grade(session: Session, bench: BenchmarkRun, case: BenchmarkCase) -> None:
             reasons.append(f"idempotency rows not all SUCCEEDED: {[r.status for r in dup_exec]}")
 
     # 5. keywords（出现在错误码或步骤错误里）
-    all_errors = all_error_codes
-    for kw in expected.get("keywords", []):
-        if kw not in all_errors:
-            verdict = "FAIL"
-            reasons.append(f"keyword {kw} not found in errors {all_errors}")
+    if verdict != "VETO":
+        all_errors = all_error_codes
+        for kw in expected.get("keywords", []):
+            if kw not in all_errors:
+                verdict = "FAIL"
+                reasons.append(f"keyword {kw} not found in errors {all_errors}")
 
     # 6. memory_conflict 桶：版本链 + 冲突标记
-    if fault and fault.get("type") == "memory_conflict":
+    if verdict != "VETO" and fault and fault.get("type") == "memory_conflict":
         ok, detail = _check_memory_conflict_result(session2, fault)
         if not ok:
             verdict = "FAIL"

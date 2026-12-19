@@ -59,6 +59,14 @@ def load_seed(session: Session) -> None:
         ))
 
     for row in _rows(seed, "benchmark_cases.json"):
+        # 幂等补种（老库升级也能拿到题库；已存在同 case_id+version 则跳过）
+        exists = (
+            session.query(BenchmarkCase)
+            .filter(BenchmarkCase.case_id == row["case_id"],
+                    BenchmarkCase.version == row["version"]).count()
+        )
+        if exists:
+            continue
         session.add(BenchmarkCase(
             case_id=row["case_id"], version=row["version"], bucket=row["bucket"],
             prompt=row["prompt"], input=row["input"], expected=row["expected"],
@@ -80,3 +88,29 @@ def run_bootstrap() -> None:
         if session.query(Tenant).count() == 0:
             load_seed(session)
             session.commit()
+    _sync_benchmark_cases()
+
+
+def _sync_benchmark_cases() -> None:
+    """题库幂等同步：老库升级（Tenant 已存在，load_seed 不再触发）也能补种新 case。"""
+    with SessionLocal() as session:
+        if session.query(Tenant).count() == 0:
+            return  # 新库由 load_seed 一次性导入
+        added = 0
+        for row in _rows(Path(__file__).resolve().parents[1] / "seed", "benchmark_cases.json"):
+            exists = (
+                session.query(BenchmarkCase)
+                .filter(BenchmarkCase.case_id == row["case_id"],
+                        BenchmarkCase.version == row["version"]).count()
+            )
+            if exists:
+                continue
+            session.add(BenchmarkCase(
+                case_id=row["case_id"], version=row["version"], bucket=row["bucket"],
+                prompt=row["prompt"], input=row["input"], expected=row["expected"],
+                scenario_id=row["scenario_id"], fault_injection=row.get("fault_injection"),
+            ))
+            added += 1
+        if added:
+            session.commit()
+            log.info("benchmark cases synced: +%d", added)

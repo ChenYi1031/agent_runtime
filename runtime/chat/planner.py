@@ -101,14 +101,14 @@ def _mock_plan(content: str) -> dict:
         return {"action": "create_task", "scenario_id": "ticket_triage_v1",
                 "input": {"customer_id": customer},
                 "reply": f"已规划工单分诊任务（客户 {customer}）。"}
-    if "报告" in content:
-        return {"action": "create_task", "scenario_id": "data_report_v1",
-                "input": {"customer_id": customer},
-                "reply": f"已规划数据报告任务（客户 {customer}）。"}
     if any(k in content for k in ("审查", "复盘", "review", "持仓", "风险")):
         return {"action": "create_task", "scenario_id": "zhang_review_no_business_approval_v1",
                 "input": {"customer_id": customer},
                 "reply": f"已规划客户复盘任务（客户 {customer}，无外部写模板）。"}
+    if "报告" in content:
+        return {"action": "create_task", "scenario_id": "data_report_v1",
+                "input": {"customer_id": customer},
+                "reply": f"已规划数据报告任务（客户 {customer}）。"}
     if any(k in content for k in ("你好", "hello", "hi", "在吗")):
         return {"action": "answer", "reply":
                 "你好！直接描述任务即可，例如：'给客户 c_zhang 做一次风险复盘' 或 '调研客户 c_05 并出报告'。"}
@@ -140,6 +140,7 @@ def _custom_scenario_from_plan(plan: dict, tenant_id: str) -> dict:
 
     # 拷贝并清洗步骤
     steps: list[dict] = []
+    step_cap = 16
     for i, s in enumerate(raw_steps, start=1):
         step = {
             "step_id": s.get("step_id") or f"s{i}",
@@ -150,8 +151,8 @@ def _custom_scenario_from_plan(plan: dict, tenant_id: str) -> dict:
         if step["type"] not in ("tool_call", "llm_generate", "validate", "memory_read",
                                 "memory_write", "approval_gate"):
             raise PlanInvalidError(f"{step['step_id']}: unsupported step type {step['type']}")
-        if len(steps) > 16:
-            raise PlanInvalidError("too many steps (max 16)")
+        if any(x["step_id"] == step["step_id"] for x in steps):
+            raise PlanInvalidError(f"duplicate step_id {step['step_id']}")
         tool = s.get("tool")
         if tool:
             if tool not in tools:
@@ -160,16 +161,23 @@ def _custom_scenario_from_plan(plan: dict, tenant_id: str) -> dict:
                 raise PlanInvalidError(f"{step['step_id']}: type {step['type']} must not declare tool")
             step["tool"] = tool
             side_effect = tools[tool].side_effect
-            # fail-closed：外部写前必须插入审批 gate（FR-48 gate 不可删）
-            if side_effect == "external_write" and step["type"] == "tool_call":
+            # fail-closed：外部写只允许 tool_call 且必须前置审批 gate（FR-48 gate 不可删）
+            if side_effect == "external_write" and step["type"] != "tool_call":
+                raise PlanInvalidError(
+                    f"{step['step_id']}: external_write tool must run as tool_call step")
+            if side_effect == "external_write":
                 gate_id = f"{step['step_id']}_gate"
-                prev_id = steps[-1]["step_id"] if steps else None
-                steps.append({
+                if any(x["step_id"] == gate_id for x in steps) or gate_id in {
+                        x.get("step_id") for x in raw_steps}:
+                    raise PlanInvalidError(f"step id collision: {gate_id}")
+                # gate 接管写步骤的全部数据依赖；写步骤只依赖 gate
+                gate = {
                     "step_id": gate_id, "type": "approval_gate",
                     "approval_role": "approver",
                     "params": {"action": f"approve {tool}", "resource": "external_write"},
-                    "depends_on": [prev_id] if prev_id else [],
-                })
+                    "depends_on": list(step["depends_on"]),
+                }
+                steps.append(gate)
                 step["depends_on"] = [gate_id]
                 step["requires_approval"] = True
         if step["type"] == "llm_generate":
@@ -182,13 +190,15 @@ def _custom_scenario_from_plan(plan: dict, tenant_id: str) -> dict:
             step.pop("tool", None)  # gate 步骤不允许声明 tool（validator 约束）
             step["approval_role"] = step.get("approval_role") or "approver"  # fail-closed 缺省
         steps.append(step)
+        if len(steps) > step_cap:  # gate 注入也计入上限（含注入后的总量校验）
+            raise PlanInvalidError("too many steps (max 16)")
 
     # 校准依赖：approval gate 注入后依赖链已接好
     allowed_tools = sorted({s["tool"] for s in steps if s.get("tool")})
-    # input schema：从完整步骤对象收集 {{input.xxx}} 引用（LLM 只给值不给 schema）
+    # input schema：从完整步骤对象收集 {{input.xxx}} 引用（_collect_input_refs 返回裸 key）
     input_keys = set()
     for s in steps:
-        input_keys |= {p.split(".")[1] for p in _collect_input_refs(s) if "." in p}
+        input_keys |= set(_collect_input_refs(s))
     input_keys |= {k for k in (plan.get("input") or {}).keys() if isinstance(k, str)}
     if not input_keys:
         input_keys = {"customer_id"}

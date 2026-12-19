@@ -76,6 +76,25 @@ export const api = {
     }),
   chatHistory: (limit = 50) =>
     req<{ total: number; messages: ChatMessage[] }>(`/api/v1/chat/messages?limit=${limit}`),
+  getLLMSettings: () => req<{ [k: string]: { value: unknown; source: string; set?: boolean } }>(
+    "/api/v1/settings/llm"),
+  saveLLMSettings: (patch: Record<string, unknown>) =>
+    req<{ ok: boolean; applied: Record<string, unknown> }>("/api/v1/settings/llm", {
+      method: "PUT", body: JSON.stringify(patch),
+    }),
+  testLLM: (patch: Record<string, unknown>) =>
+    req<{ ok: boolean; model?: string; reply?: string; error?: string }>(
+      "/api/v1/settings/llm/test", { method: "POST", body: JSON.stringify(patch) }),
+  benchRunWithSelection: (opts: { buckets?: string[]; case_ids?: string[]; provider: string;
+    model_version: string; judge?: boolean }) =>
+    req<{ batch_id: string; cases: number; status: string }>("/api/v1/benchmarks/runs", {
+      method: "POST",
+      body: JSON.stringify({ case_version: "1.0.0", model_version: opts.model_version,
+        harness_version: "harness_v1", provider: opts.provider,
+        judge_version: opts.judge ? "llm-judge-v1" : null,
+        buckets: opts.buckets?.length ? opts.buckets : null,
+        case_ids: opts.case_ids?.length ? opts.case_ids : null }),
+    }),
 };
 
 export function openStream(runId: string, onEvent: (e: TraceEventRow) => void, onEnd?: () => void): () => void {
@@ -145,3 +164,6 @@ export interface PlanStep {
 }
 
 
+
+
+export interface LLMSettingsField { value: unknown; source: string; set?: boolean }

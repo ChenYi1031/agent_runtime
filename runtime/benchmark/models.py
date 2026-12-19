@@ -30,6 +30,7 @@ class BenchmarkRun(Base):
     __table_args__ = (UniqueConstraint("batch_id", "case_id", "case_version", "model_version",
                                        "harness_version", name="uk_bench_batch_config"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, default="t1", index=True)
     run_id: Mapped[str] = mapped_column(String(64), nullable=False)  # 关联的 task run_id
     batch_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     case_id: Mapped[str] = mapped_column(String(64), nullable=False)

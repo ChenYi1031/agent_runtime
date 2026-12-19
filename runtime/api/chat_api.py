@@ -46,10 +46,11 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
 
     try:
         result = planner.plan(db, content, tenant_id=identity.tenant_id, user_id=identity.user_id)
-    except PlanInvalidError as exc:
+    except (PlanInvalidError, planner.ScenarioLookupError) as exc:
         # 规划失败也要给用户可读的回复（fail-closed 不静默）
+        reason = getattr(exc, "reason", None) or str(exc)
         assistant = ChatMessage(tenant_id=identity.tenant_id, user_id=identity.user_id,
-                                role="assistant", content=f"计划校验未通过：{exc.reason}",
+                                role="assistant", content=f"计划校验未通过：{reason}",
                                 action="plan_rejected", plan=None)
         db.add(assistant)
         db.commit()
@@ -58,6 +59,16 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
     run_id = None
     scenario = result["scenario"]
     if scenario is not None:
+        missing = _validate_plan_input(scenario, result["plan"].get("input") or {})
+        if missing:
+            # 计划引用了输入但没给值：fail-closed，不拿编造的客户执行
+            assistant = ChatMessage(
+                tenant_id=identity.tenant_id, user_id=identity.user_id, role="assistant",
+                content=f"计划缺少输入参数 {sorted(missing)}，请补充后重试。",
+                plan=result["plan"], action="plan_rejected")
+            db.add(assistant)
+            db.commit()
+            return _out(assistant)
         run_id = _create_task_from_plan(db, identity, result, scenario)
 
     assistant = ChatMessage(tenant_id=identity.tenant_id, user_id=identity.user_id,
@@ -66,6 +77,16 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
     db.add(assistant)
     db.commit()
     return _out(assistant)
+
+
+def _validate_plan_input(scenario: dict, plan_input: dict) -> set[str]:
+    """计划步骤引用的 {{input.x}} 必须有对应值，否则返回缺失键集合。"""
+    from runtime.chat.planner import _collect_input_refs
+
+    refs = set()
+    for step in scenario.get("steps") or []:
+        refs |= set(_collect_input_refs(step))
+    return {k for k in refs if not str(plan_input.get(k, "")).strip()}
 
 
 def _create_task_from_plan(db: Session, identity: Identity, result: dict, scenario: dict) -> str:

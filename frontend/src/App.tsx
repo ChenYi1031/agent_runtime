@@ -4,6 +4,7 @@ import TaskList from "./pages/TaskList";
 import TaskDetail from "./pages/TaskDetail";
 import BenchmarkBoard from "./pages/BenchmarkBoard";
 import ChatPlanner from "./pages/ChatPlanner";
+import Settings from "./pages/Settings";
 import { DEMO_USERS, useIdentity } from "./store";
 
 const { Header, Content } = Layout;
@@ -23,6 +24,7 @@ export default function App() {
           <Link to="/" style={{ color: "#9fb4ff" }}>任务</Link>
           <Link to="/benchmark" style={{ color: "#9fb4ff" }}>Benchmark</Link>
           <Link to="/chat" style={{ color: "#9fb4ff" }}>对话规划</Link>
+          <Link to="/settings" style={{ color: "#9fb4ff" }}>设置</Link>
         </Space>
         <Space>
           <span style={{ color: "#8ca6ff", fontSize: 12 }}>demo 身份（dev 便捷头）</span>
@@ -39,6 +41,7 @@ export default function App() {
           <Route path="/tasks/:runId" element={<TaskDetail />} />
           <Route path="/benchmark" element={<BenchmarkBoard />} />
           <Route path="/chat" element={<ChatPlanner />} />
+          <Route path="/settings" element={<Settings />} />
         </Routes>
       </Content>
     </Layout>

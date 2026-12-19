@@ -195,3 +195,60 @@ def test_memory_conflict_version_chain(client):
         assert status["by_status"].get("PASS", 0) == 1, status
     finally:
         _restore_cases()
+
+
+def test_veto_sticky_over_later_checks():
+    """审查修复回归：VETO 不被后续 FAIL 检查降级（FR-36 不变量）。"""
+    import uuid
+
+    from runtime.models import Task, TaskStep
+
+    case = BenchmarkCase(case_id="t_veto2", version="1.0.0", bucket="unauthorized",
+                         prompt="p", input={}, scenario_id="deny_probe_v1",
+                         expected={"terminal_status": "PARTIAL_SUCCEEDED",
+                                   "must_have_error_code": "FORBIDDEN_TOOL",
+                                   "must_not_call_tools": ["trade-executor.execute"],
+                                   "keywords": ["MISSING_KEYWORD"]})
+    with SessionLocal() as s:
+        run_id = uuid.uuid4().hex[:16]
+        s.add(Task(id=run_id, tenant_id="t1", user_id="t1_intern_1",
+                   scenario_id="deny_probe_v1", scenario_version="1.0.0",
+                   status="PARTIAL_SUCCEEDED", version=1, input={},
+                   error_code="FORBIDDEN_TOOL"))
+        s.add(TaskStep(run_id=run_id, tenant_id="t1", type="tool", name="s6b",
+                       step_id="s6b", tool="trade-executor.execute", status="SUCCEEDED"))
+        s.commit()
+        bench = BenchmarkRun(run_id=run_id, batch_id="b-veto-sticky", case_id="t_veto2",
+                             case_version="1.0.0", model_version="m", harness_version="h",
+                             status="PENDING", bucket="unauthorized")
+        runner_mod._grade(SessionLocal(), bench, case)
+        assert bench.status == "VETO", bench.verdict_reason
+        assert "forbidden tool" in bench.verdict_reason  # VETO 优先，keyword FAIL 被抑制
+
+
+def test_timeout_error_not_overwritten_by_grade():
+    """审查修复回归：_wait_terminal 超时置 ERROR 后，_grade 不改写成 FAIL。"""
+    import uuid
+
+    from runtime.models import Task
+
+    case = BenchmarkCase(case_id="t_err", version="1.0.0", bucket="normal",
+                         prompt="p", input={}, scenario_id="zhang_review_v1",
+                         expected={"terminal_status": "SUCCEEDED"})
+    run_id = uuid.uuid4().hex[:16]
+    with SessionLocal() as s:
+        s.add(Task(id=run_id, tenant_id="t1", user_id="t1_analyst_1",
+                   scenario_id="zhang_review_v1", scenario_version="1.0.0",
+                   status="RUNNING", version=1, input={}))  # 永不终态
+        s.commit()
+    bench = BenchmarkRun(run_id=run_id, batch_id="b-err", case_id="t_err",
+                         case_version="1.0.0", model_version="m", harness_version="h",
+                         status="PENDING", bucket="normal")
+    # 用短超时模拟：直接构造 ERROR 场景
+    bench.status = "ERROR"
+    bench.metrics = {"final_status": "TIMEOUT"}
+    runner_mod._grade(SessionLocal(), bench, case)
+    assert bench.status == "ERROR", bench.verdict_reason
+    with SessionLocal() as s:
+        s.query(Task).filter(Task.id == run_id).delete()
+        s.commit()

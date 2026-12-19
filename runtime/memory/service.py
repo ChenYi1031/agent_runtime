@@ -85,7 +85,8 @@ def search_memories(session: Session, *, tenant_id: str, user_id: str | None = N
         q = q.filter(Memory.layer == layer)
     if query:
         q = q.filter(Memory.content.ilike(f"%{query}%"))
-    rows = q.limit(max(top_k * 10, 50)).all()  # 召回池：排序在 Python 侧做
+    # 召回池先按重要性排序再截断（无序池会漏掉最新/最重要记忆）
+    rows = q.order_by(Memory.importance.desc(), Memory.id.desc()).limit(max(top_k * 10, 50)).all()
     if semantic:
         qvec = embed(semantic)
 

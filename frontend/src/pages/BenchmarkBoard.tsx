@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Col, Modal, Row, Space, Spin, Statistic, Table, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Col, Modal, Row, Select, Space, Spin, Statistic, Table, Tag, Typography } from "antd";
 import ReactECharts from "echarts-for-react";
 import { api, type BenchReport, type BenchStatus, type BenchCase } from "../api";
 
@@ -21,6 +21,12 @@ export default function BenchmarkBoard() {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 选桶/选题/执行配置
+  const [selBuckets, setSelBuckets] = useState<string[]>([]);
+  const [selCases, setSelCases] = useState<string[]>([]);
+  const [provider, setProvider] = useState<string>("mock");
+  const [useJudge, setUseJudge] = useState(false);
+  const [modelVersion, setModelVersion] = useState("glm-5.3-flash");
 
   useEffect(() => { api.benchCases().then((r) => setCases(r.cases)).catch(() => {}); }, []);
 
@@ -37,7 +43,11 @@ export default function BenchmarkBoard() {
           setReport(await api.benchReport(batchId));
           if (timer.current) clearInterval(timer.current);
         }
-      } catch (e) { setError(String(e)); }
+      } catch (e) {
+        setError(String(e));
+        if (timer.current) { clearInterval(timer.current); timer.current = null; }
+        setRunning(false);
+      }
     };
     poll();
     setRunning(true);
@@ -48,7 +58,10 @@ export default function BenchmarkBoard() {
   const startBatch = async () => {
     setError(null);
     try {
-      const r = await api.benchRun();
+      const r = await api.benchRunWithSelection({
+        buckets: selBuckets, case_ids: selCases, provider,
+        model_version: modelVersion, judge: useJudge,
+      });
       setReport(null);
       setBatchId(r.batch_id);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -99,9 +112,22 @@ export default function BenchmarkBoard() {
 
   return (
     <div style={{ padding: 24 }}>
-      <Space style={{ marginBottom: 16 }}>
+      <Space style={{ marginBottom: 16 }} wrap>
+        <Select mode="multiple" allowClear style={{ minWidth: 260 }} placeholder="分桶（不选 = 全部 8 桶）"
+          value={selBuckets} onChange={setSelBuckets} maxTagCount={3}
+          options={BUCKETS.map((b) => ({ value: b, label: b }))} />
+        <Select style={{ width: 170 }} value={provider} onChange={setProvider}
+          options={[{ value: "mock", label: "mock 提速" }, { value: "real", label: "真实 LLM" }]} />
+        <Select style={{ width: 170 }} value={modelVersion} onChange={setModelVersion} showSearch
+          options={[{ value: "glm-5.3-flash", label: "glm-5.3-flash" },
+                    { value: "mock-v1", label: "mock-v1" }]} />
+        <Checkbox checked={useJudge} onChange={(e) => setUseJudge(e.target.checked)}>
+          LLM Judge 抽检</Checkbox>
         <Button type="primary" onClick={startBatch} loading={running}
-          disabled={running}>发起全量评测（32 case × mock）</Button>
+          disabled={running}>
+          发起评测（{selCases.length > 0 ? `已选 ${selCases.length} case`
+            : selBuckets.length > 0 ? `${selBuckets.length} 桶` : "全量 32 case"}）
+        </Button>
         {batchId && <Tag color="blue">batch {batchId}</Tag>}
         {running && <Spin size="small" />}
       </Space>
@@ -184,6 +210,8 @@ export default function BenchmarkBoard() {
             发起评测后此处展示矩阵热力图、分桶柱状图与 BadCase 回放（PRD 11.3）。
           </Typography.Paragraph>
           <Table size="small" rowKey="case_id" dataSource={cases} pagination={{ pageSize: 10 }}
+            rowSelection={{ selectedRowKeys: selCases,
+              onChange: (keys) => setSelCases(keys as string[]) }}
             columns={[
               { title: "case", dataIndex: "case_id" },
               { title: "分桶", dataIndex: "bucket", render: (b: string) =>

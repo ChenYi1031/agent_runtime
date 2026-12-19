@@ -227,3 +227,34 @@
 - **根因**：`re \w+` 对中文整句匹配成一个巨型 token——查询与内容没有共同 token，余弦恒为 0。
 - **修复**：CJK 按二元组（bigram）切分 + 原词保留，西文按词；查询/内容两侧一致。
 - **教训**：**任何面向中英文混合文本的 token 化，必须显式处理 CJK 无空格特性**；测试要用真实中文 query 验证排序，不能只测"不报错"。
+
+### 38. finally 引用主流程才赋值的变量：早期 return 全部变成 UnboundLocalError
+- **现象**（对抗性审查发现）：spawn 在别的 Worker 持有租约时调用，`run_task` 在租约分支 return，
+  finally 里 `heartbeat_stop.set()` 抛 UnboundLocalError，且每条这种退出都写一条假 `executor_crash` 事件污染任务事件流。
+- **修复**：heartbeat_stop/token_box 移到 try 之前初始化。
+- **教训**：**finally 的引用面必须在 try 前就绪**；给主流程加 finally 清理时，要审查所有提前 return 的路径。
+
+### 39. import 时快照 vs 运行时热更新：`from config import X` 拿不到新值
+- **现象**（审查发现）：benchmark runner 用 `from runtime.config import LLM_PROVIDER` 快照判断"是否需要切换 provider"，
+  Settings 界面热更新后快照过期——mock 批次悄悄打真实 LLM（烧钱），或结束后把管理员保存的配置悄悄改回去。
+- **修复**：调用时读 `config.LLM_PROVIDER`，用 `swapped` 局部变量记录是否切换。
+- **教训**：**支持热更新的配置一律 `config.X` 属性访问（运行时查），禁止 from-import 快照**；恢复"原值"也要用同一个调用时快照。
+
+### 40. 测试性故障注入会毒化后续用例与生产任务
+- **现象**（审查发现）：`gateway.inject_failure` 的未消费计数与 `MOCK_CRASH_AT_STEP` 跨 case 泄漏
+  ——mock 全量批次里 bc_017 剩余失败次数让后面的 recovery case 假失败；crash 钩子让下一个碰到该 step 的任务假崩溃。
+- **修复**：每个 case 的 finally 里 `_clear_faults`；run_batch 结束无条件清理。
+- **教训**：**任何"注入全局状态"的测试装置，清理必须绑定在最小作用域的 finally 上**，而不是整个批次的收尾。
+
+### 41. 无序召回池 + Python 侧排序 = 默默丢掉最重要的记忆
+- **现象**（审查发现）：语义检索把 SQL `order_by().limit()` 换成无序池 `limit(50)` 再 Python 排序，
+  行数超过池大小后，池内容取决于 DB 返回顺序（rowid）——新记忆永远进不了候选。
+- **修复**：池内先 `order_by(importance.desc, id.desc)` 再截断，Python 侧只做语义重排。
+- **教训**：**应用层重排不能替代 SQL 侧的截断排序**；`LIMIT` 没有配 `ORDER BY` 时结果是"任意 N 条"，不是"前 N 条"。
+
+### 42. 对话生成的动态计划：所有安全前提都必须代码侧强制，prompt 只是建议
+- **现象**（审查发现一批）：LLM 生成的计划可能 (a) 用 `validate` 类型携带 external_write 工具绕过 gate 注入；
+  (b) 步骤引用 `{{input.x}}` 但 plan.input 缺失 → 编造的 c_zhang 被静默执行；幻觉 scenario_id → 500 而非可读回复。
+- **修复**：external_write 仅允许 tool_call（其他类型直接拒绝）；gate 接管写步骤全部数据依赖；
+  引用输入缺失 → plan_rejected 可读回复；ScenarioLookupError 进 except 与 PlanInvalidError 同路。
+- **教训**：**LLM 输出作为"计划"时，安全不变量（审批/租户/输入完备性）要在清洗循环里逐条代码断言**，prompt 提示只能降低概率，不能保证。

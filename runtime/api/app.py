@@ -11,6 +11,7 @@ from runtime.api.memories_api import router as memories_router
 from runtime.api.stream_api import router as stream_router
 from runtime.api.benchmarks_api import router as benchmarks_router
 from runtime.api.chat_api import router as chat_router
+from runtime.api.settings_api import router as settings_router
 from runtime.bootstrap import run_bootstrap
 
 
@@ -23,10 +24,16 @@ def create_app() -> FastAPI:
     app.include_router(stream_router)
     app.include_router(benchmarks_router)
     app.include_router(chat_router)
+    app.include_router(settings_router)
 
     @app.on_event("startup")
     def _startup() -> None:
         run_bootstrap()
+        from runtime.db import SessionLocal
+        from runtime.settings import apply_settings
+
+        with SessionLocal() as db:  # DB 设置覆盖 .env 默认值
+            apply_settings(db)
 
     return app
 

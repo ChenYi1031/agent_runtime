@@ -258,3 +258,20 @@
 - **修复**：external_write 仅允许 tool_call（其他类型直接拒绝）；gate 接管写步骤全部数据依赖；
   引用输入缺失 → plan_rejected 可读回复；ScenarioLookupError 进 except 与 PlanInvalidError 同路。
 - **教训**：**LLM 输出作为"计划"时，安全不变量（审批/租户/输入完备性）要在清洗循环里逐条代码断言**，prompt 提示只能降低概率，不能保证。
+
+### 43. 对话生成的计划链路：LLM 输出质量问题的"优雅降级"要贯通到状态机
+- **现象**：真实 LLM 生成的通用计划（旅游攻略）跑链路时，下游步骤引用上游 schema 字段失败
+  （上游解析降级后键不存在/LLM 没产出声明字段），整条任务 FAILED，用户什么都拿不到。
+- **修复**（三层防线）：(1) degradable 步骤 LLM 调用失败/超时自动重试一次；
+  (2) 输出不满足 schema 时把校验错误喂回 LLM 重试（schema feedback retry，L2.5）；
+  (3) 仍失败则降级 mock 兜底，且步骤级失败转 PARTIAL_SUCCEEDED 而非 FAILED。
+- **坑**：run_task 的循环只检查 `error_code in DEGRADABLE_ERROR_CODES`，忽略了 _step_failed
+  返回的 degraded 标志——降级语义要在消费端也接住，不然白返回。
+- **教训**：**"优雅降级"是一个贯穿设计：生成端重试 → 解析端兜底 → 编排端降级 → 状态机 PARTIAL**，
+  任何一层断了都等于没做；单步失败语义（degraded 标志）和循环消费逻辑必须成对出现。
+
+### 44. LLM 规划上下文里混入一次性产物 → 新请求被映射到过期计划
+- **现象**：build_context 列出全部场景模板，包括之前对话生成的 chat_* 一次性场景；
+  GLM 会把新请求"复用"到旧计划上——绕过新计划的 fail-closed 清洗（如新加的 degradable 标记）。
+- **修复**：build_context 排除 chat_*；_resolve_existing_scenario 对 chat_* 直接拒绝。
+- **教训**：**给 LLM 的候选列表要区分"注册资产"和"运行时产物"**；产物混进资产库，LLM 就会把它当一等公民引用。

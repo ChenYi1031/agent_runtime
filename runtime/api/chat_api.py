@@ -20,12 +20,14 @@ router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
 class ChatCreate(BaseModel):
     content: str
+    session_id: str | None = None  # 缺省自动开新会话
 
 
 def _out(msg: ChatMessage) -> dict:
     return {
         "id": msg.id, "role": msg.role, "content": msg.content,
         "plan": msg.plan, "run_id": msg.run_id, "action": msg.action,
+        "session_id": msg.session_id or "",
         "created_at": msg.created_at.isoformat() if msg.created_at else None,
     }
 
@@ -38,9 +40,10 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
     content = (body.content or "").strip()
     if not content:
         raise HTTPException(400, "EMPTY_MESSAGE")
+    session_id = (body.session_id or uuid.uuid4().hex[:16]).strip()
 
     user_msg = ChatMessage(tenant_id=identity.tenant_id, user_id=identity.user_id,
-                           role="user", content=content)
+                           role="user", content=content, session_id=session_id)
     db.add(user_msg)
     db.commit()
 
@@ -51,7 +54,7 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
         reason = getattr(exc, "reason", None) or str(exc)
         assistant = ChatMessage(tenant_id=identity.tenant_id, user_id=identity.user_id,
                                 role="assistant", content=f"计划校验未通过：{reason}",
-                                action="plan_rejected", plan=None)
+                                action="plan_rejected", plan=None, session_id=session_id)
         db.add(assistant)
         db.commit()
         return _out(assistant)
@@ -65,7 +68,7 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
             assistant = ChatMessage(
                 tenant_id=identity.tenant_id, user_id=identity.user_id, role="assistant",
                 content=f"计划缺少输入参数 {sorted(missing)}，请补充后重试。",
-                plan=result["plan"], action="plan_rejected")
+                plan=result["plan"], action="plan_rejected", session_id=session_id)
             db.add(assistant)
             db.commit()
             return _out(assistant)
@@ -73,7 +76,8 @@ def send_message(body: ChatCreate, identity: Identity = Depends(get_identity),
 
     assistant = ChatMessage(tenant_id=identity.tenant_id, user_id=identity.user_id,
                             role="assistant", content=result["reply"] or "已创建任务。",
-                            plan=result["plan"], action=result["action"], run_id=run_id)
+                            plan=result["plan"], action=result["action"], run_id=run_id,
+                            session_id=session_id)
     db.add(assistant)
     db.commit()
     return _out(assistant)
@@ -120,14 +124,57 @@ def _create_task_from_plan(db: Session, identity: Identity, result: dict, scenar
 
 
 @router.get("/messages")
-def list_messages(limit: int = 50, identity: Identity = Depends(get_identity),
+def list_messages(limit: int = 50, session_id: str | None = None,
+                  identity: Identity = Depends(get_identity),
                   db: Session = Depends(get_db)):
-    rows = (
-        db.query(ChatMessage)
-        .filter(ChatMessage.tenant_id == identity.tenant_id,
-                ChatMessage.user_id == identity.user_id)
-        .order_by(ChatMessage.id.desc())
-        .limit(min(limit, 200))
-        .all()
-    )
-    return {"total": len(rows), "messages": [_out(m) for m in reversed(rows)]}
+    q = db.query(ChatMessage).filter(ChatMessage.tenant_id == identity.tenant_id,
+                                     ChatMessage.user_id == identity.user_id)
+    if session_id:
+        q = q.filter(ChatMessage.session_id == session_id)
+    else:
+        # 缺省取最近一个有消息的会话
+        latest = (db.query(ChatMessage.session_id)
+                  .filter(ChatMessage.tenant_id == identity.tenant_id,
+                          ChatMessage.user_id == identity.user_id,
+                          ChatMessage.session_id != "")
+                  .order_by(ChatMessage.id.desc()).first())
+        q = q.filter(ChatMessage.session_id == (latest[0] if latest else ""))
+    rows = q.order_by(ChatMessage.id.desc()).limit(min(limit, 200)).all()
+    return {"total": len(rows),
+            "session_id": rows[0].session_id if rows else (session_id or ""),
+            "messages": [_out(m) for m in reversed(rows)]}
+
+
+@router.get("/sessions")
+def list_sessions(identity: Identity = Depends(get_identity),
+                  db: Session = Depends(get_db)):
+    """会话列表：按 session_id 聚合，最近消息倒序；首条用户消息做预览。"""
+    from sqlalchemy import func
+
+    rows = (db.query(
+                ChatMessage.session_id,
+                func.count(ChatMessage.id).label("n"),
+                func.max(ChatMessage.id).label("last_id"),
+                func.min(ChatMessage.created_at).label("started_at"))
+            .filter(ChatMessage.tenant_id == identity.tenant_id,
+                    ChatMessage.user_id == identity.user_id,
+                    ChatMessage.session_id != "")
+            .group_by(ChatMessage.session_id)
+            .order_by(func.max(ChatMessage.id).desc())
+            .limit(50).all())
+    sessions = []
+    for sid, n, last_id, started_at in rows:
+        first_user = (db.query(ChatMessage)
+                      .filter(ChatMessage.tenant_id == identity.tenant_id,
+                              ChatMessage.user_id == identity.user_id,
+                              ChatMessage.session_id == sid, ChatMessage.role == "user")
+                      .order_by(ChatMessage.id.asc()).first())
+        last_msg = db.get(ChatMessage, last_id)
+        sessions.append({
+            "session_id": sid, "messages": n,
+            "preview": (first_user.content[:60] if first_user else ""),
+            "last_action": last_msg.action if last_msg else None,
+            "last_run_id": last_msg.run_id if last_msg else None,
+            "started_at": started_at.isoformat() if started_at else None,
+        })
+    return {"total": len(sessions), "sessions": sessions}

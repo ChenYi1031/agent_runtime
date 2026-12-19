@@ -14,6 +14,7 @@ fail-closed 原则:
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 
@@ -24,28 +25,44 @@ from runtime.llm.client import LLMError, call_llm
 from runtime.models import ScenarioTemplate, ToolRegistry
 from runtime.scenarios.loader import PlanInvalidError, validate_plan
 
+log = logging.getLogger("chat.planner")
+
 PLAN_JSON_INSTRUCTION = """你是 Agent Runtime 的任务规划器。根据用户消息输出一个 JSON 对象（只输出 JSON，不要多余文字）：
 {
   "action": "create_task" | "custom_plan" | "clarify" | "answer",
   "scenario_id": "<仅 create_task>",
-  "input": {<场景 input 参数，仅 create_task>},
+  "input": {<任务输入参数，create_task 和 custom_plan 都要给>},
   "name": "<计划名，仅 custom_plan>",
-  "steps": [<仅 custom_plan，每步: {step_id, type, tool?, params?, depends_on}>],
+  "steps": [<仅 custom_plan，每步: {step_id, type, tool?, generator?, output_schema?, params?, depends_on}>],
   "reply": "<给用户的说明文字，必填>"
 }
 step type 只能是: tool_call | llm_generate | validate | memory_read | memory_write | approval_gate。
 approval_gate 步骤需要 approval_role 字段。步骤 params 可用 {{input.xxx}} 引用输入参数，
 用 {{steps.<step_id>.output.<字段>}} 引用上游步骤输出（必须有 .output 段）。
-llm_generate 步骤必须带 output_schema（JSON Schema，如 {"type":"object","properties":{...}}）。
+llm_generate 步骤必须带 output_schema（JSON Schema，properties 字段要带 description）。
 tool_call 步骤的 params 必须满足该工具的参数定义（标 * 的必填），缺参会被 fail-closed 拒绝。
-生成 output_schema 的 properties 里字段要带 description 帮助生成器理解要输出什么。
-不要虚构工具：只能使用下面列出的工具。涉及外部写操作（external_write）的计划必须包含对应的审批 gate。
+
+重要——通用任务（不限领域）：金融工具只覆盖持仓/风险/研报/合规。非金融任务（如旅游攻略、
+写作、总结、对比分析等）不要使用金融工具，用纯 llm_generate 步骤编排，例如：
+  收集需求(llm_generate, output_schema={requirements: string}) -> 生成内容(llm_generate,
+  引用 {{steps.s1.output.requirements}}) -> 可选 memory_write 落审计。
+不得虚构列表之外的工具。参数里把用户给出的所有约束（预算/人数/天数/地点等）写进 params 或
+input，不要丢失。llm_generate 的 output 必须是单个 JSON 对象且包含 output_schema 的全部
+required 字段（生成的内容放字符串字段里，不要拆成多个对象或数组）。
 用户意图不明确时用 clarify，问候/闲聊用 answer。"""
 
 
 def build_context(session: Session) -> str:
-    """把可用场景与工具注册表序列化进规划 prompt（LLM 只能从白名单里选）。"""
-    scenarios = session.query(ScenarioTemplate).all()
+    """把可用场景与工具注册表序列化进规划 prompt（LLM 只能从白名单里选）。
+
+    排除 chat_* 一次性场景：它们是对话生成的临时产物，列进去会让 LLM 把
+    新请求映射到旧的过期计划（还绕过新计划的 fail-closed 清洗）。
+    """
+    scenarios = (
+        session.query(ScenarioTemplate)
+        .filter(~ScenarioTemplate.id.like("chat_%"))
+        .all()
+    )
     scen_lines = [
         f"- {s.id} v{s.version}: {s.name} 输入参数: {json.dumps((s.definition.get('input_schema') or {}).get('properties') or {}, ensure_ascii=False)}"
         for s in scenarios
@@ -112,6 +129,32 @@ def _mock_plan(content: str) -> dict:
     if any(k in content for k in ("你好", "hello", "hi", "在吗")):
         return {"action": "answer", "reply":
                 "你好！直接描述任务即可，例如：'给客户 c_zhang 做一次风险复盘' 或 '调研客户 c_05 并出报告'。"}
+    # 通用任务降级：非金融领域的写作/规划类请求，产出纯 llm_generate 计划
+    # （real provider 下生成真实内容；mock 下走 generic 兜底 echo，仅验证链路）
+    if any(k in content for k in ("攻略", "旅游", "计划", "总结", "报告草稿", "文案", "写一", "写个", "方案")):
+        return {
+            "action": "custom_plan",
+            "name": "通用生成计划",
+            "steps": [
+                # generic 生成器把 params 平铺进输出，schema 与 params 键一致保证判分通过
+                {"step_id": "s1", "type": "llm_generate", "generator": "generic",
+                 "output_schema": {"type": "object",
+                                   "properties": {"task": {"type": "string",
+                                                           "description": "任务需求与约束原文"}},
+                                   "required": ["task"]},
+                 "params": {"task": content}, "depends_on": []},
+                {"step_id": "s2", "type": "llm_generate", "generator": "generic",
+                 "output_schema": {"type": "object",
+                                   "properties": {"requirements": {"type": "string",
+                                                                   "description": "需求整理结果"}},
+                                   "required": ["requirements"]},
+                 "params": {"requirements": "{{steps.s1.output.task}}"},
+                 "depends_on": ["s1"]},
+            ],
+            "input": {},
+            "reply": "已规划通用生成任务（两步：需求整理 -> 内容生成）。"
+                     "注意：当前为降级规划，建议重试以获得更精细的步骤编排。",
+        }
     return {"action": "clarify",
             "reply": "我可以规划：客户复盘（审查/复盘）、数据报告（报告）、合同审查（合同+行业）、工单分诊（工单）、"
                      "或多步调研（'调研客户 c_zhang'）。请补充你的任务描述。"}
@@ -153,6 +196,8 @@ def _custom_scenario_from_plan(plan: dict, tenant_id: str) -> dict:
             raise PlanInvalidError(f"{step['step_id']}: unsupported step type {step['type']}")
         if any(x["step_id"] == step["step_id"] for x in steps):
             raise PlanInvalidError(f"duplicate step_id {step['step_id']}")
+        # 对话计划：单步失败降级 PARTIAL，不拖垮整链（审批 gate 绝不降级）
+        step["degradable"] = step["type"] != "approval_gate"
         tool = s.get("tool")
         if tool:
             if tool not in tools:
@@ -183,8 +228,12 @@ def _custom_scenario_from_plan(plan: dict, tenant_id: str) -> dict:
         if step["type"] == "llm_generate":
             if s.get("generator"):
                 step["generator"] = s["generator"]
-            # llm_generate 必须声明 output_schema（结构化契约 FR-12）；LLM 没给就放行对象
-            if not step.get("output_schema"):
+            step["degradable"] = True  # 对话计划：解析降级到 mock 兜底而非整链失败
+            # llm_generate 必须声明 output_schema（结构化契约 FR-12）：
+            # LLM 声明的优先，没给就放行对象（宽松契约）
+            if s.get("output_schema"):
+                step["output_schema"] = s["output_schema"]
+            elif not step.get("output_schema"):
                 step["output_schema"] = {"type": "object"}
         if step["type"] == "approval_gate":
             step.pop("tool", None)  # gate 步骤不允许声明 tool（validator 约束）
@@ -245,16 +294,28 @@ def _registered_tools():
 
 
 def plan(session: Session, content: str, *, tenant_id: str, user_id: str) -> dict:
-    """主入口：返回 {"plan", "scenario"(可执行/None), "reply", "action"}。"""
+    """主入口：返回 {"plan", "scenario"(可执行/None), "reply", "action", "planner"}。"""
+    planner_used = "llm"
+    fail_reason = None
     if config.LLM_PROVIDER == "mock":
         plan_obj = _mock_plan(content)
+        planner_used = "mock"
     else:
-        try:
-            plan_obj = _llm_plan(content, build_context(session))
-        except (LLMError, json.JSONDecodeError, ValueError):
-            # LLM 不可用/输出不可解析 -> 降级 mock 路由（绝不静默执行）
+        context = build_context(session)
+        plan_obj = None
+        for attempt in (1, 2):  # 网关抖动重试一次
+            try:
+                plan_obj = _llm_plan(content, context)
+                break
+            except (LLMError, json.JSONDecodeError, ValueError) as exc:
+                fail_reason = str(exc)[:200]
+                log.warning("chat plan attempt %d failed: %s", attempt, fail_reason)
+        if plan_obj is None:
+            # LLM 不可用/输出不可解析 -> 降级 mock 路由（绝不静默执行），失败原因透出给用户
+            planner_used = "mock-fallback"
             plan_obj = _mock_plan(content)
-            plan_obj["reply"] = "(LLM 规划不可用，已按关键词路由) " + plan_obj.get("reply", "")
+            plan_obj["reply"] = f"（LLM 规划失败已重试：{fail_reason}；已按关键词路由）" \
+                + plan_obj.get("reply", "")
 
     action = plan_obj.get("action", "answer")
     scenario = None
@@ -263,11 +324,14 @@ def plan(session: Session, content: str, *, tenant_id: str, user_id: str) -> dic
     elif action == "custom_plan":
         scenario = _custom_scenario_from_plan(plan_obj, tenant_id)
     return {"plan": plan_obj, "scenario": scenario, "reply": plan_obj.get("reply", ""),
-            "action": action}
+            "action": action, "planner": planner_used}
 
 
 def _resolve_existing_scenario(session: Session, plan_obj: dict) -> dict:
-    sid = plan_obj.get("scenario_id")
+    sid = plan_obj.get("scenario_id") or ""
+    if sid.startswith("chat_"):
+        # 一次性对话场景不是可复用模板：映射到它们等于复用过期计划，fail-closed 拒绝
+        raise ScenarioLookupError(f"{sid} is a one-off chat scenario")
     row = session.query(ScenarioTemplate).filter(ScenarioTemplate.id == sid).order_by(
         ScenarioTemplate.version.desc()).first()
     if row is None:

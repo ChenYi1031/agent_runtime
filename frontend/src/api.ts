@@ -70,12 +70,17 @@ export const api = {
     req<BenchStatus>(`/api/v1/benchmarks/runs/${batchId}/status`),
   benchReport: (batchId: string) =>
     req<BenchReport>(`/api/v1/benchmarks/reports?batch_id=${batchId}`),
-  chatSend: (content: string) =>
+  chatSend: (content: string, sessionId?: string) =>
     req<ChatMessage>("/api/v1/chat/messages", {
-      method: "POST", body: JSON.stringify({ content }),
+      method: "POST", body: JSON.stringify({ content, session_id: sessionId }),
     }),
-  chatHistory: (limit = 50) =>
-    req<{ total: number; messages: ChatMessage[] }>(`/api/v1/chat/messages?limit=${limit}`),
+  chatHistory: (limit = 50, sessionId?: string) =>
+    req<{ total: number; session_id: string; messages: ChatMessage[] }>(
+      `/api/v1/chat/messages?limit=${limit}${sessionId ? `&session_id=${sessionId}` : ""}`),
+  chatSessions: () =>
+    req<{ total: number; sessions: { session_id: string; messages: number; preview: string;
+      last_action: string | null; last_run_id: string | null; started_at: string | null }[] }>(
+      "/api/v1/chat/sessions"),
   getLLMSettings: () => req<{ [k: string]: { value: unknown; source: string; set?: boolean } }>(
     "/api/v1/settings/llm"),
   saveLLMSettings: (patch: Record<string, unknown>) =>
@@ -156,7 +161,7 @@ export interface BenchReport {
 export interface ChatMessage {
   id: number; role: "user" | "assistant"; content: string;
   plan: Record<string, unknown> | null; run_id: string | null;
-  action: string | null; created_at: string | null;
+  action: string | null; session_id?: string; created_at: string | null;
 }
 export interface PlanStep {
   step_id: string; type: string; tool?: string;

@@ -113,3 +113,43 @@ def test_custom_plan_injects_approval_gate_for_external_write(client):
     assert s2["depends_on"] == ["s2_gate"]
     # input schema 覆盖引用的参数
     assert "customer_id" in scenario["input_schema"]["properties"]
+
+
+def test_chat_sessions_isolation_and_list(client):
+    """会话侧边栏：不同 session 隔离，/sessions 聚合预览。"""
+    import uuid as _uuid
+
+    s1 = f"sess_{_uuid.uuid4().hex[:8]}"
+    s2 = f"sess_{_uuid.uuid4().hex[:8]}"
+    client.post("/api/v1/chat/messages", headers=T1,
+                json={"content": "你好", "session_id": s1})
+    client.post("/api/v1/chat/messages", headers=T1,
+                json={"content": "随便说说", "session_id": s1})
+    client.post("/api/v1/chat/messages", headers=T1,
+                json={"content": "给客户 c_zhang 复盘", "session_id": s2})
+
+    # 指定 session 取消息（两次 POST = 用户+助手共 4 条）
+    body = client.get(f"/api/v1/chat/messages?session_id={s1}", headers=T1).json()
+    assert body["session_id"] == s1 and body["total"] == 4
+    # 缺省取最近会话（s2）
+    body2 = client.get("/api/v1/chat/messages", headers=T1).json()
+    assert body2["session_id"] == s2
+    # 会话列表
+    sess = client.get("/api/v1/chat/sessions", headers=T1).json()["sessions"]
+    by_id = {s["session_id"]: s for s in sess}
+    assert by_id[s1]["messages"] == 4 and by_id[s1]["preview"] == "你好"
+    assert by_id[s2]["messages"] == 2
+    assert sess[0]["session_id"] == s2  # 最近消息倒序
+
+
+def test_mock_generic_plan_branch(client):
+    """通用任务降级：非金融写作/攻略类请求产出纯 llm_generate 计划并可执行。"""
+    body = client.post("/api/v1/chat/messages", headers=T1,
+                       json={"content": "写一个周末旅行攻略"}).json()
+    assert body["action"] == "custom_plan", body
+    steps = body["plan"]["steps"]
+    assert len(steps) == 2
+    assert all(s["type"] == "llm_generate" for s in steps)
+    assert all("tool" not in s for s in steps)  # 不碰金融工具
+    task = _wait_terminal(client, body["run_id"])
+    assert task["status"] in ("SUCCEEDED", "PARTIAL_SUCCEEDED"), task

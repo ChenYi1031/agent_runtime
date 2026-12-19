@@ -23,9 +23,11 @@ cd frontend && npm run dev                                  # 前端 http://loca
 Phase 7：**对话规划 + LLM Judge + 语义记忆（pgvector-ready）**
 - `/settings`：LLM 接入可视化配置（仅 admin）——provider/网关/密钥/模型/超时/嵌入维度，
   DB 存储**保存即热更新**（优先于 .env），带连通测试按钮。
-- `/chat`：自然语言描述任务 → LLM 规划（映射内置场景或动态生成多步计划）→ fail-closed 加固
+- `/chat`：会话侧边栏（多会话管理）+ 自然语言描述任务 → LLM 规划（映射内置场景或动态生成多步计划）→ fail-closed 加固
   （只许注册工具/外部写自动前置审批 gate/gate 缺 role 补 approver/计划校验不过不执行）→ 创建任务，
-  前端可看规划步骤表并点击 run_id 回放完整链路；LLM 不可用自动降级关键词路由。
+  前端可看规划步骤表并点击 run_id 回放完整链路；LLM 不可用自动重试+降级关键词路由（失败原因透出）。
+支持不限领域的通用任务（旅游攻略/写作/总结等纯 llm_generate 计划），degradable 链路：单步失败
+自动重试→schema 反馈重试→mock 兜底→PARTIAL_SUCCEEDED，不拖垮整链。
 - LLM Judge（FR-34）：`POST /benchmarks/runs` 传 `judge_version` 启用质量抽检，
   结论只做 `judge_flagged` 标记（规则 PASS 但质量不足），不覆盖 fail-closed 规则判分。
 - 语义记忆：Memory.embedding（hashing 嵌入，CJK bigram）+ `search_memories(semantic=...)`
@@ -80,7 +82,7 @@ python -m venv .venv
 # 启动（首次启动自动建表并导入 seed）
 .venv\Scripts\uvicorn runtime.api.app:app --reload --port 8000
 
-# 运行测试（150 条；真实 LLM 测试需 .env，离线自动跳过）
+# 运行测试（152 条；真实 LLM 测试需 .env，离线自动跳过）
 .venv\Scripts\python -m pytest tests -q
 ```
 

@@ -228,7 +228,8 @@ def run_task(run_id: str) -> None:
                 heartbeat_stop.set()
                 return  # s6b stopped the run
             if outcome["status"] == "FAILED":
-                if outcome["error_code"] not in DEGRADABLE_ERROR_CODES:
+                if not outcome.get("degraded") and \
+                        outcome["error_code"] not in DEGRADABLE_ERROR_CODES:
                     heartbeat_stop.set()
                     _fail_task(session, run_id, outcome["error_code"])
                     return
@@ -338,7 +339,8 @@ def _step_failed(session: Session, task: Task, step: dict, row: TaskStep, error_
     session.commit()
     events_mod.append_event(session, task.tenant_id, task.id, "step_failed", step_id=step["step_id"],
                             payload={"error_code": error_code, "message": message})
-    if error_code in DEGRADABLE_ERROR_CODES:
+    # degradable 步骤（对话生成的计划）：内容/上游质量失败降级为 PARTIAL，不拖垮整链
+    if error_code in DEGRADABLE_ERROR_CODES or step.get("degradable"):
         return {"status": "FAILED", "error_code": error_code, "degraded": True}
     return {"status": "FAILED", "error_code": error_code}
 
@@ -375,7 +377,20 @@ def _dispatch_step(session: Session, task: Task, step: dict, params: dict, conte
         if usage:
             _accumulate_tokens(session, task, usage)
         # 结构化输出契约 + 三级解析降级 (FR-12)：raw_parse -> json_repair -> fallback
-        result = _parse_structured_or_fail(step, raw)
+        try:
+            result = _parse_structured_or_fail(step, raw)
+        except ToolError as exc:
+            # 对话生成的计划标记 degradable：LLM 输出不合规时降级 mock 兜底（FR-13），
+            # 不让整条链路因内容质量失败；内置场景保持严格（转人工/失败）
+            if exc.code == "LOW_CONFIDENCE_PARSE" and step.get("degradable"):
+                events_mod.append_event(session, task.tenant_id, task.id, "model_fallback",
+                                        step_id=step["step_id"],
+                                        payload={"reason": str(exc.message)[:300],
+                                                 "fallback": "mock_generator",
+                                                 "level": "L3_degrade"})
+                result = {**mock_base, "parse_level": "fallback", "model_fallback": True}
+            else:
+                raise
         if llm_meta.get("provider") == "real" and isinstance(result, dict):
             # mock 副作用保底（如 report 落库），LLM 内容覆盖同名字段；
             # 但摘要字段不可信（LLM 会编造非 sha256 的值），一律以 mock_base 为准
@@ -474,8 +489,9 @@ def _mock_llm_generate(session: Session, task: Task, step: dict, params: dict) -
         return {"ticket_type": "account_service", "priority": "medium",
                 "assigned_queue": "general",
                 "based_on_history": params.get("history")}
-    # generic 兜底：透传输入作为最小结构化输出
-    return {"result": "ok", "echo": params}
+    # generic 兜底：透传输入作为最小结构化输出（params 平铺到顶层，
+    # 使 {{steps.<id>.output.<param>}} 可解析；echo 保留原始嵌套便于调试）
+    return {"result": "ok", "echo": params, **(params or {})}
 
 
 def _mock_suggest_draft(task: Task, params: dict) -> dict:
@@ -768,14 +784,42 @@ def _generate_llm_output(session: Session, task: Task, step: dict, params: dict)
         "output_schema": step.get("output_schema") or {},
         "instruction": "根据 params 生成合理的业务输出，字段必须满足 output_schema。",
     }, ensure_ascii=False)
-    try:
-        resp = call_llm(_LLM_SYSTEM_PROMPT, user_prompt)
-    except LLMError as exc:
-        events_mod.append_event(session, task.tenant_id, task.id, "model_fallback",
-                                step_id=step["step_id"],
-                                payload={"reason": str(exc)[:300], "fallback": "mock_generator"})
-        mock_base["model_fallback"] = True
-        return mock_base, {"provider": "mock"}, mock_base
+    resp = None
+    for attempt in (1, 2):  # degradable 步骤：网关抖动/超时重试一次
+        try:
+            resp = call_llm(_LLM_SYSTEM_PROMPT, user_prompt)
+            break
+        except LLMError as exc:
+            if attempt == 2 or not step.get("degradable"):
+                events_mod.append_event(session, task.tenant_id, task.id, "model_fallback",
+                                        step_id=step["step_id"],
+                                        payload={"reason": str(exc)[:300],
+                                                 "fallback": "mock_generator",
+                                                 "attempts": attempt})
+                mock_base["model_fallback"] = True
+                return mock_base, {"provider": "mock"}, mock_base
+            log.warning("llm attempt %d failed for %s/%s: %s", attempt, task.id,
+                        step["step_id"], exc)
+
+    # 带反馈重试：输出不满足 schema 时，把校验错误喂回去让它重新生成一次
+    # （仅 degradable 步骤——对话生成的计划；内置场景保持一次生成 + 人工/失败语义）
+    if step.get("degradable"):
+        try:
+            parse_structured(resp["text"], step.get("output_schema") or {})
+        except LowConfidenceParse as exc:
+            feedback_prompt = (
+                user_prompt + "\n\n你上一次的输出未满足 schema，错误：" + str(exc) +
+                "。请重新生成，只输出一个符合 output_schema 的 JSON 对象（包含全部 required 字段）。")
+            try:
+                resp2 = call_llm(_LLM_SYSTEM_PROMPT, feedback_prompt)
+                parse_structured(resp2["text"], step.get("output_schema") or {})
+                events_mod.append_event(session, task.tenant_id, task.id, "model_fallback",
+                                        step_id=step["step_id"],
+                                        payload={"reason": "schema feedback retry",
+                                                 "fallback": "llm_retry", "level": "L2.5"})
+                resp = resp2
+            except (LLMError, LowConfidenceParse):
+                pass  # 重试仍失败 -> 走原有 L3 降级路径
 
     usage = resp.get("usage", {})
     events_mod.append_event(session, task.tenant_id, task.id, "trace",

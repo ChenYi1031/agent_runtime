@@ -108,11 +108,15 @@ def _create_task_from_plan(db: Session, identity: Identity, result: dict, scenar
 
     run_id = uuid.uuid4().hex[:16]
     task_input = result["plan"].get("input") or {"customer_id": "c_zhang"}
+    # 记录真实执行模型（provider=real 时用配置的模型名，mock 时标 mock-v1）
+    from runtime import config as _cfg
+
+    task_model = _cfg.LLM_MODEL if _cfg.LLM_PROVIDER == "real" else "mock-v1"
     task = Task(
         id=run_id, tenant_id=identity.tenant_id, user_id=identity.user_id,
         scenario_id=scenario["scenario_id"], scenario_version=scenario["version"],
         status="PENDING", version=0, input=task_input,
-        model_version="mock-v1", harness_version="harness_v1",
+        model_version=task_model, harness_version="harness_v1",
     )
     db.add(task)
     db.commit()
